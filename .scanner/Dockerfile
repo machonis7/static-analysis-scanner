@@ -39,14 +39,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cmake \
     curl \
     git \
+    gnupg \
     jq \
     ninja-build \
-    nodejs \
-    npm \
     python3 \
     python3-pip \
     python3-venv \
     shellcheck \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Cppcheck >= 2.16 for native --output-format=sarif support

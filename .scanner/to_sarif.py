@@ -25,7 +25,10 @@ CLANG_TIDY_RE = re.compile(
 
 def normalize_uri(raw_path: str, workspace: Path) -> str:
     """Return a repository-relative POSIX path when possible."""
-    path = Path(raw_path)
+    cleaned = raw_path
+    if cleaned.startswith("file://"):
+        cleaned = cleaned[len("file://") :]
+    path = Path(cleaned)
     try:
         resolved = path.resolve()
         ws_resolved = workspace.resolve()
@@ -33,7 +36,10 @@ def normalize_uri(raw_path: str, workspace: Path) -> str:
             return resolved.relative_to(ws_resolved).as_posix()
     except OSError:
         pass
-    return raw_path.lstrip("./")
+    ws_prefix = str(workspace.resolve()).rstrip("/") + "/"
+    if cleaned.startswith(ws_prefix):
+        return cleaned[len(ws_prefix) :]
+    return cleaned.lstrip("./")
 
 
 def build_sarif(tool_name: str, info_uri: str, rules: Dict[str, Dict[str, Any]], results: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -195,8 +201,8 @@ def convert_shellcheck(raw_text: str, workspace: Path) -> Dict[str, Any]:
     )
 
 
-def prune_empty_sarif(report_dir: Path) -> None:
-    """Remove 0-byte or invalid SARIF files so upload-sarif never fails."""
+def prune_empty_sarif(report_dir: Path, workspace: Path) -> None:
+    """Normalize artifact URIs and remove 0-byte or invalid SARIF files."""
     if not report_dir.exists():
         return
 
@@ -208,6 +214,21 @@ def prune_empty_sarif(report_dir: Path) -> None:
             data = json.loads(sarif_file.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or not data.get("runs"):
                 sarif_file.unlink()
+                continue
+            changed = False
+            for run in data.get("runs", []):
+                for result in run.get("results", []):
+                    for loc in result.get("locations", []):
+                        art = loc.get("physicalLocation", {}).get("artifactLocation", {})
+                        uri = art.get("uri")
+                        if isinstance(uri, str):
+                            norm = normalize_uri(uri, workspace)
+                            if norm != uri:
+                                art["uri"] = norm
+                                art["uriBaseId"] = "%SRCROOT%"
+                                changed = True
+            if changed:
+                sarif_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         except (OSError, json.JSONDecodeError):
             sarif_file.unlink()
 
@@ -221,8 +242,10 @@ def main() -> int:
     parser.add_argument("--prune-empty", help="Directory of SARIF files to sanitize")
     args = parser.parse_args()
 
+    workspace = Path(args.workspace)
+
     if args.prune_empty:
-        prune_empty_sarif(Path(args.prune_empty))
+        prune_empty_sarif(Path(args.prune_empty), workspace)
         return 0
 
     if not args.tool or not args.input or not args.output:
@@ -230,7 +253,6 @@ def main() -> int:
 
     raw_path = Path(args.input)
     raw_text = raw_path.read_text(encoding="utf-8", errors="replace") if raw_path.exists() else ""
-    workspace = Path(args.workspace)
 
     if args.tool == "clang-tidy":
         sarif = convert_clang_tidy(raw_text, workspace)

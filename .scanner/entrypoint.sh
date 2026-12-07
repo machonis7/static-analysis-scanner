@@ -221,8 +221,9 @@ if [[ ${#JSCPD_TARGETS[@]} -gt 0 ]]; then
   fi
 fi
 
-# Sanitize empty/invalid SARIF artifacts before upload-sarif
-to_sarif.py --prune-empty "${REPORT_DIR}"
+# Sanitize empty/invalid SARIF artifacts and normalize URIs before upload-sarif
+to_sarif.py --prune-empty "${REPORT_DIR}" --workspace "${WORKSPACE}"
+chmod -R a+rwX "${REPORT_DIR}" || true
 
 echo "==> Generated SARIF artifacts:"
 ls -la "${REPORT_DIR}" || true
