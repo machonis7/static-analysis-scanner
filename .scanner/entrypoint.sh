@@ -212,6 +212,10 @@ if [[ ${#JSCPD_TARGETS[@]} -gt 0 ]]; then
     --ignore "**/.git/**,**/sarif-reports/**,**/.scanner-build/**" \
     "${JSCPD_TARGETS[@]}" || true
 
+  if [[ -f "${REPORT_DIR}/jscpd-sarif.json" ]]; then
+    mv -f "${REPORT_DIR}/jscpd-sarif.json" "${REPORT_DIR}/jscpd-report.sarif"
+  fi
+
   if [[ "${FAIL_ON_DUPLICATION}" == "true" ]] && [[ -f "${REPORT_DIR}/jscpd-report.sarif" ]]; then
     DUP_COUNT="$(jq '[.runs[].results[]] | length' "${REPORT_DIR}/jscpd-report.sarif" 2>/dev/null || echo 0)"
     if [[ "${DUP_COUNT}" -gt 0 ]]; then
