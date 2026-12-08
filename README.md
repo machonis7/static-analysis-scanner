@@ -68,7 +68,7 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ```bash
 docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.0.5
+  ghcr.io/machonis7/unified-static-scanner:1.0.6
 ```
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
@@ -89,7 +89,9 @@ In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation pl
 | `OPENGREP_INTERFILE_DEPTH` | `5` | Call hops followed by cross-file taint analysis |
 | `SHELLCHECK_SEVERITY` | `info` | Minimum ShellCheck severity; `info`/`style` findings (e.g. SC2086 quoting) are advisory, `warning`/`error` block |
 | `CLANG_TIDY_CHECKS`, `CLANG_TIDY_WERROR` | see `entrypoint.sh` | Ignored when the repository has a `.clang-tidy` |
-| `RUFF_SELECT`, `RUFF_ADVISORY_RULES` | `E,W,F,B,C90,N,UP,SIM`, `^(E\|W\|N\|UP\|SIM\|C9\|F40[135])` | Ignored/overridden by repository Ruff config |
+| `RUFF_SELECT` | `E,W,F,B,C90,N,UP,SIM` | Rules when the repository has no Ruff config |
+| `RUFF_ADVISORY_RULES` | style, naming, modernisation, imports, complexity, opinionated Bugbear (`B007-B010`, `B028`, `B9xx`), `F401/F403/F405/F541` | Ruff rule-id regex reported as advisory (also applied to repository Ruff config) |
+| `CPPCHECK_ADVISORY_RULES` | `^(nullPointerRedundantCheck)$` | Cppcheck rule-id regex reported as advisory (noisy with defensive NULL-check macros) |
 | `VULTURE_MIN_CONFIDENCE` | `60` | Vulture threshold; add `vulture_whitelist.py` for false positives |
 
 Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool.ruff]`, `[tool.bandit]`,

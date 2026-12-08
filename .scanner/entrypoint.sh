@@ -14,7 +14,7 @@
 #   COMPILE_COMMANDS_DIR  Directory with a pre-generated compile_commands.json
 #   EXCLUDE_DIRS          Comma-separated directories skipped by all tools
 #   ADVISORY_PATHS        Regex of paths (tests, fuzzing, examples) whose findings never block; empty disables
-#   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES /
+#   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES / CPPCHECK_ADVISORY_RULES /
 #   VULTURE_MIN_CONFIDENCE / OPENGREP_INTERFILE_DEPTH / SHELLCHECK_SEVERITY  Tool tuning (see README)
 set -uo pipefail
 
@@ -39,7 +39,8 @@ EXCLUDE_DIRS="${EXCLUDE_DIRS:-.git,.scanner-build,sarif-reports,build,third_part
 CLANG_TIDY_CHECKS="${CLANG_TIDY_CHECKS:--*,clang-analyzer-*,bugprone-*,cert-*,misc-unused-*,readability-function-cognitive-complexity,-bugprone-easily-swappable-parameters,-cert-err58-cpp}"
 CLANG_TIDY_WERROR="${CLANG_TIDY_WERROR:-clang-analyzer-*,-clang-analyzer-deadcode.*,-clang-analyzer-security.insecureAPI.*,-clang-analyzer-optin.performance.*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-undefined-memory-manipulation,bugprone-sizeof-expression,bugprone-infinite-loop,bugprone-unchecked-optional-access,cert-mem57-cpp,cert-str34-c,cert-flp30-c,cert-env33-c}"
 RUFF_SELECT="${RUFF_SELECT:-E,W,F,B,C90,N,UP,SIM}"
-RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|F401|F403|F405)}"
+RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|I|F401|F403|F405|F541|B007|B008|B009|B010|B028|B9)}"
+CPPCHECK_ADVISORY_RULES="${CPPCHECK_ADVISORY_RULES:-^(nullPointerRedundantCheck)$}"
 ADVISORY_PATHS="${ADVISORY_PATHS-(^|/)(tests?|testing|testdata|fuzz|fuzzing|examples?|benchmarks?)/|(^|/)test_[^/]*\.py\$|_test\.(py|c|cc|cpp)\$}"
 VULTURE_MIN_CONFIDENCE="${VULTURE_MIN_CONFIDENCE:-60}"
 OPENGREP_INTERFILE_DEPTH="${OPENGREP_INTERFILE_DEPTH:-5}"
@@ -316,6 +317,7 @@ jscpd \
 to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
   --demote cppcheck:warning=note \
   --rule-level "ruff:${RUFF_ADVISORY_RULES}=note" \
+  --rule-level "cppcheck:${CPPCHECK_ADVISORY_RULES}=note" \
   --advisory-paths "${ADVISORY_PATHS}"
 if [[ "${SCAN_SCOPE}" != "full" ]]; then
   to_sarif.py filter --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
