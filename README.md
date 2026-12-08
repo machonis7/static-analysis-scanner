@@ -31,7 +31,9 @@ All tool versions are pinned in [`.scanner/Dockerfile`](.scanner/Dockerfile).
    Gitleaks findings are never filtered: a secret committed and later removed in the same PR is still leaked.
 4. **Severity policy** – blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
    Advisory (`level: note`, shown but not failing): style/PEP 8 naming, modernisation, complexity, Cppcheck style,
-   duplication (jscpd), dead code (Vulture), MISRA.
+   clang-analyzer `insecureAPI`/`optin.performance` hotspots, duplication (jscpd), dead code (Vulture), MISRA,
+   and every finding (except secrets) located in test/fuzz/example code (`ADVISORY_PATHS`).
+   Identical findings (e.g. a file compiled twice in `compile_commands.json`) are reported once.
 5. **Outputs** – `sarif-reports/*.sarif` (filtered), `sarif-reports/full/*.json` (unfiltered),
    `sarif-reports/summary.md` (Markdown table used as the GitHub job summary). Exit code 1 when the gate fails.
 
@@ -66,7 +68,7 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ```bash
 docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.0.0
+  ghcr.io/machonis7/unified-static-scanner:1.0.1
 ```
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
@@ -83,8 +85,10 @@ In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation pl
 | `ENABLE_MISRA` | `false` | Run the Cppcheck MISRA C:2012 addon on `.c` files |
 | `COMPILE_COMMANDS_DIR` | – | Use a pre-generated `compile_commands.json` (recommended for real C/C++ projects) |
 | `EXCLUDE_DIRS` | `.git,build,third_party,vendor,…` | Directories skipped by all tools |
+| `ADVISORY_PATHS` | `tests/`, `fuzz(ing)/`, `examples/`, `test_*.py`, `*_test.*` … | Regex of paths whose findings never block (secrets excepted); empty disables |
+| `OPENGREP_INTERFILE_DEPTH` | `5` | Call hops followed by cross-file taint analysis |
 | `CLANG_TIDY_CHECKS`, `CLANG_TIDY_WERROR` | see `entrypoint.sh` | Ignored when the repository has a `.clang-tidy` |
-| `RUFF_SELECT`, `RUFF_ADVISORY_RULES` | `E,W,F,B,C90,N,UP,SIM`, `^(E\|W\|N\|UP\|SIM\|C9\|F401)` | Ignored/overridden by repository Ruff config |
+| `RUFF_SELECT`, `RUFF_ADVISORY_RULES` | `E,W,F,B,C90,N,UP,SIM`, `^(E\|W\|N\|UP\|SIM\|C9\|F40[135])` | Ignored/overridden by repository Ruff config |
 | `VULTURE_MIN_CONFIDENCE` | `60` | Vulture threshold; add `vulture_whitelist.py` for false positives |
 
 Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool.ruff]`, `[tool.bandit]`,
@@ -95,6 +99,10 @@ Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool
 
 - [`.scanner/rules/`](.scanner/rules) – custom Opengrep taint rules for Python and C/C++
   (command injection, SQL injection, unsafe deserialization, format string, buffer overflow, path traversal).
+  Python sources: process input (`sys.argv`, `input()`, stdin, environment) and inbound web requests
+  (Flask, Django, Starlette/FastAPI); path traversal only considers web input. C/C++ sources: `argv`, `getenv`,
+  `fgets`/`read`/`recv`/`scanf`/`std::cin`. Cross-file flows are followed for Python and C++; for plain C
+  only flows within one file (across functions) are tracked.
 - [`.scanner/registry-rules.txt`](.scanner/registry-rules.txt) – curated subset of
   [opengrep-rules](https://github.com/opengrep/opengrep-rules) (pinned commit, LGPL-2.1 + Commons Clause:
   free for internal use, may not be resold). All Python taint rules are included; pattern rules that duplicate

@@ -13,8 +13,9 @@
 #   ENABLE_MISRA          true runs the Cppcheck MISRA C:2012 addon on .c files (default: false)
 #   COMPILE_COMMANDS_DIR  Directory with a pre-generated compile_commands.json
 #   EXCLUDE_DIRS          Comma-separated directories skipped by all tools
+#   ADVISORY_PATHS        Regex of paths (tests, fuzzing, examples) whose findings never block; empty disables
 #   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES /
-#   VULTURE_MIN_CONFIDENCE  Tool tuning (see README)
+#   VULTURE_MIN_CONFIDENCE / OPENGREP_INTERFILE_DEPTH  Tool tuning (see README)
 set -uo pipefail
 
 log() { echo "==> $*"; }
@@ -36,10 +37,12 @@ FAIL_ON_DUPLICATION="${FAIL_ON_DUPLICATION:-false}"
 ENABLE_MISRA="${ENABLE_MISRA:-false}"
 EXCLUDE_DIRS="${EXCLUDE_DIRS:-.git,.scanner-build,sarif-reports,build,third_party,vendor,node_modules,.venv,venv}"
 CLANG_TIDY_CHECKS="${CLANG_TIDY_CHECKS:--*,clang-analyzer-*,bugprone-*,cert-*,misc-unused-*,readability-function-cognitive-complexity,-bugprone-easily-swappable-parameters,-cert-err58-cpp}"
-CLANG_TIDY_WERROR="${CLANG_TIDY_WERROR:-clang-analyzer-*,-clang-analyzer-deadcode.*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-undefined-memory-manipulation,bugprone-sizeof-expression,bugprone-infinite-loop,bugprone-unchecked-optional-access,cert-mem57-cpp,cert-str34-c,cert-flp30-c,cert-env33-c}"
+CLANG_TIDY_WERROR="${CLANG_TIDY_WERROR:-clang-analyzer-*,-clang-analyzer-deadcode.*,-clang-analyzer-security.insecureAPI.*,-clang-analyzer-optin.performance.*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-undefined-memory-manipulation,bugprone-sizeof-expression,bugprone-infinite-loop,bugprone-unchecked-optional-access,cert-mem57-cpp,cert-str34-c,cert-flp30-c,cert-env33-c}"
 RUFF_SELECT="${RUFF_SELECT:-E,W,F,B,C90,N,UP,SIM}"
-RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|F401)}"
+RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|F401|F403|F405)}"
+ADVISORY_PATHS="${ADVISORY_PATHS-(^|/)(tests?|testing|testdata|fuzz|fuzzing|examples?|benchmarks?)/|(^|/)test_[^/]*\.py\$|_test\.(py|c|cc|cpp)\$}"
 VULTURE_MIN_CONFIDENCE="${VULTURE_MIN_CONFIDENCE:-60}"
+OPENGREP_INTERFILE_DEPTH="${OPENGREP_INTERFILE_DEPTH:-5}"
 
 trap 'rm -rf "${TMP_DIR}" "${BUILD_DIR}"' EXIT
 rm -rf "${REPORT_DIR}"
@@ -200,7 +203,7 @@ if [[ ${#CPP_FILES[@]} -gt 0 ]]; then
       log "[C/C++] Cppcheck MISRA C:2012 addon on ${#MISRA_FILES[@]} C file(s)"
       cppcheck --addon=misra --quiet -j "${JOBS}" --suppress=missingIncludeSystem --suppress=missingInclude \
         --output-format=sarif "--output-file=${TMP_DIR}/misra.sarif" "${MISRA_FILES[@]}"
-      jq '.runs[].results |= map(select(.ruleId | startswith("misra")))' "${TMP_DIR}/misra.sarif" \
+      jq '.runs[].results |= map(select(.ruleId | test("^misra-c20")))' "${TMP_DIR}/misra.sarif" \
         > "${REPORT_DIR}/cppcheck-misra.sarif" 2>/dev/null || true
     fi
   fi
@@ -255,7 +258,8 @@ fi
 # ---------------------------------------------------------------------------
 if [[ $(( ${#CPP_FILES[@]} + ${#PY_FILES[@]} + ${#SH_FILES[@]} )) -gt 0 ]]; then
   log "[Taint] Opengrep cross-file taint analysis (repository-wide)"
-  OG_ARGS=(scan --quiet --enable-interfile -j "${JOBS}" --timeout 60 --config "${RULES_DIR}")
+  OG_ARGS=(scan --quiet --enable-interfile --interfile-depth "${OPENGREP_INTERFILE_DEPTH}" -j "${JOBS}" --timeout 60
+           --config "${RULES_DIR}")
   [[ -d "${WORKSPACE}/.opengrep" ]] && OG_ARGS+=(--config "${WORKSPACE}/.opengrep")
   for dir in "${EXCLUDES[@]}"; do [[ -n "${dir}" ]] && OG_ARGS+=(--exclude "${dir}"); done
   opengrep "${OG_ARGS[@]}" "--sarif-output=${REPORT_DIR}/opengrep.sarif" "${WORKSPACE}" > "${TMP_DIR}/opengrep.txt" 2>&1
@@ -302,7 +306,8 @@ jscpd \
 # Advisory (level=note): style, naming, modernisation, complexity, duplication, dead code.
 to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
   --demote cppcheck:warning=note \
-  --rule-level "ruff:${RUFF_ADVISORY_RULES}=note"
+  --rule-level "ruff:${RUFF_ADVISORY_RULES}=note" \
+  --advisory-paths "${ADVISORY_PATHS}"
 if [[ "${SCAN_SCOPE}" != "full" ]]; then
   to_sarif.py filter --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
     --diff-base "${DIFF_BASE}" --scope "${SCAN_SCOPE}" --exempt gitleaks

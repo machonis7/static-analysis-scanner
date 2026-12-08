@@ -88,6 +88,26 @@ class NormalizeAndGateTest(unittest.TestCase):
         uris = [loc["physicalLocation"]["artifactLocation"]["uri"] for loc in out["locations"] + out["relatedLocations"]]
         self.assertEqual(uris, ["a.py", "b.py"])
 
+    def test_opengrep_rule_ids_and_workspace_paths_are_cleaned(self):
+        res = result("/ws/a.py", 1, rule="opt.scanner.rules.custom.py-taint-command-injection")
+        res["message"]["text"] = "secret found in /ws/a.py"
+        self.write("opengrep", [res])
+        to_sarif.main(["normalize", "--report-dir", str(self.dir), "--workspace", "/ws"])
+        out = json.loads((self.dir / "opengrep.sarif").read_text())["runs"][0]["results"][0]
+        self.assertEqual(out["ruleId"], "py-taint-command-injection")
+        self.assertEqual(out["message"]["text"], "secret found in a.py")
+
+    def test_duplicates_removed_and_test_paths_demoted(self):
+        dup = result("src/a.c", 5, level="error", rule="nullPointer")
+        self.write("cppcheck", [dup, dup, result("tests/t.c", 1, level="error", rule="memleak")])
+        self.write("gitleaks", [result("tests/key.pem", 1, level="warning", rule="private-key")])
+        to_sarif.main(["normalize", "--report-dir", str(self.dir), "--advisory-paths", r"(^|/)tests/"])
+        cpp = json.loads((self.dir / "cppcheck.sarif").read_text())["runs"][0]["results"]
+        self.assertEqual([(r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], r["level"]) for r in cpp],
+                         [("src/a.c", "error"), ("tests/t.c", "note")])
+        leak = json.loads((self.dir / "gitleaks.sarif").read_text())["runs"][0]["results"][0]
+        self.assertEqual(leak["level"], "warning")
+
     def test_rule_level_override_and_gate(self):
         normalize = ["normalize", "--report-dir", str(self.dir), "--rule-level", "ruff:^(E|W)=note"]
         gate = ["gate", "--report-dir", str(self.dir), "--advisory", "jscpd"]

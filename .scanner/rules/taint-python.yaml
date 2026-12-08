@@ -24,7 +24,10 @@ rules:
   - pattern: os.environ.get(...)
   - pattern: os.getenv(...)
   - pattern: flask.request.$ATTR
-  - pattern: request.$ATTR
+  - pattern: $REQ.GET
+  - pattern: $REQ.POST
+  - pattern: $REQ.COOKIES
+  - pattern: $REQ.FILES
   - pattern: $REQ.query_params
   - pattern: $REQ.path_params
   - pattern: json.loads(...)
@@ -66,7 +69,10 @@ rules:
   - pattern: os.environ.get(...)
   - pattern: os.getenv(...)
   - pattern: flask.request.$ATTR
-  - pattern: request.$ATTR
+  - pattern: $REQ.GET
+  - pattern: $REQ.POST
+  - pattern: $REQ.COOKIES
+  - pattern: $REQ.FILES
   - pattern: $REQ.query_params
   - pattern: $REQ.path_params
   - pattern: json.loads(...)
@@ -105,7 +111,13 @@ rules:
   - pattern: os.environ[...]
   - pattern: os.environ.get(...)
   - pattern: os.getenv(...)
-  - pattern: request.$ATTR
+  - pattern: flask.request.$ATTR
+  - pattern: $REQ.GET
+  - pattern: $REQ.POST
+  - pattern: $REQ.COOKIES
+  - pattern: $REQ.FILES
+  - pattern: $REQ.query_params
+  - pattern: $REQ.path_params
   - pattern: $SOCK.recv(...)
   pattern-sinks:
   - pattern: pickle.loads(...)
@@ -134,9 +146,13 @@ rules:
     - 'CWE-22: Path Traversal'
     confidence: LOW
   pattern-sources:
-  - pattern: input(...)
-  - pattern: sys.argv
-  - pattern: request.$ATTR
+  - pattern: flask.request.$ATTR
+  - pattern: $REQ.GET
+  - pattern: $REQ.POST
+  - pattern: $REQ.COOKIES
+  - pattern: $REQ.FILES
+  - pattern: $REQ.query_params
+  - pattern: $REQ.path_params
   pattern-sanitizers:
   - pattern: os.path.basename(...)
   - pattern: werkzeug.utils.secure_filename(...)

@@ -32,6 +32,7 @@ VULTURE_RE = re.compile(
 JSCPD_FRAGMENT_RE = re.compile(
     r"(?P<file>[^\s,\[\]]+)\[(?P<start>\d+):\d+ - (?P<end>\d+):\d+\]"
 )
+OPENGREP_RULE_PREFIX_RE = re.compile(r"^(?:[\w-]*\.)*?rules\.(?:(?:custom|registry)\.)?")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 
 LineMap = Dict[str, Set[int]]
@@ -340,6 +341,50 @@ def enrich_jscpd(data: Dict[str, Any], workspace: Path) -> None:
                 related.append(loc)
 
 
+def shorten_opengrep_rule_ids(data: Dict[str, Any]) -> None:
+    """`opt.scanner.rules.custom.py-taint-x` -> `py-taint-x` (path-derived prefixes are noise)."""
+    for run in data["runs"]:
+        for rule in ((run.get("tool") or {}).get("driver") or {}).get("rules") or []:
+            if isinstance(rule.get("id"), str):
+                rule["id"] = OPENGREP_RULE_PREFIX_RE.sub("", rule["id"])
+        for result in run.get("results") or []:
+            if isinstance(result.get("ruleId"), str):
+                result["ruleId"] = OPENGREP_RULE_PREFIX_RE.sub("", result["ruleId"])
+
+
+def dedupe_results(data: Dict[str, Any]) -> int:
+    """Drop identical findings (e.g. a file compiled twice in compile_commands.json)."""
+    removed = 0
+    for run in data["runs"]:
+        seen: Set[Tuple[Any, ...]] = set()
+        unique = []
+        for result in run.get("results") or []:
+            phys = next(iter_physical_locations(result), {})
+            key = (
+                result.get("ruleId"),
+                (phys.get("artifactLocation") or {}).get("uri"),
+                (phys.get("region") or {}).get("startLine"),
+                (result.get("message") or {}).get("text"),
+            )
+            if key in seen:
+                removed += 1
+                continue
+            seen.add(key)
+            unique.append(result)
+        run["results"] = unique
+    return removed
+
+
+def apply_advisory_paths(data: Dict[str, Any], pattern: "re.Pattern[str]") -> None:
+    """Findings whose primary location is test/fuzz/example code are reported as notes."""
+    for run in data["runs"]:
+        for result in run.get("results") or []:
+            phys = next(iter_physical_locations(result), {})
+            uri = (phys.get("artifactLocation") or {}).get("uri") or ""
+            if pattern.search(uri):
+                result["level"] = "note"
+
+
 def parse_demotions(specs: List[str]) -> Dict[str, Dict[str, str]]:
     """Parse `tool:from=to` specs, e.g. `cppcheck:warning=note`."""
     demotions: Dict[str, Dict[str, str]] = {}
@@ -385,6 +430,8 @@ def cmd_normalize(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace)
     demotions = parse_demotions(args.demote or [])
     rule_levels = parse_rule_levels(args.rule_level or [])
+    advisory_paths = re.compile(args.advisory_paths) if args.advisory_paths else None
+    path_exempt = {name.strip() for name in (args.advisory_paths_exempt or "").split(",") if name.strip()}
     if not report_dir.exists():
         return 0
     for path in sarif_files(report_dir):
@@ -400,12 +447,23 @@ def cmd_normalize(args: argparse.Namespace) -> int:
                 if norm != uri or "uriBaseId" not in art:
                     art["uri"] = norm
                     art["uriBaseId"] = "%SRCROOT%"
+        ws_prefix = str(workspace.resolve()).rstrip("/") + "/"
+        for run in data["runs"]:
+            for result in run.get("results") or []:
+                message = result.get("message") or {}
+                if isinstance(message.get("text"), str):
+                    message["text"] = message["text"].replace(ws_prefix, "")
+        if path.stem == "opengrep":
+            shorten_opengrep_rule_ids(data)
         if path.stem.startswith("jscpd"):
             enrich_jscpd(data, workspace)
         if path.stem in demotions:
             apply_demotions(data, demotions[path.stem])
         if path.stem in rule_levels:
             apply_rule_levels(data, rule_levels[path.stem])
+        if advisory_paths is not None and path.stem not in path_exempt:
+            apply_advisory_paths(data, advisory_paths)
+        dedupe_results(data)
         write_sarif(path, data)
     return 0
 
@@ -512,7 +570,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
     blocking_levels = {lvl.strip() for lvl in args.levels.split(",") if lvl.strip()}
     advisory = {name.strip() for name in args.advisory.split(",") if name.strip()}
 
-    rows: List[Tuple[str, int, int, int, int, str]] = []
+    rows: List[Tuple[Any, ...]] = []
     blocking: List[str] = []
     for path in sarif_files(report_dir):
         data = read_sarif(path)
@@ -521,26 +579,30 @@ def cmd_gate(args: argparse.Namespace) -> int:
         tool = path.stem
         is_advisory = tool in advisory
         new = block = 0
+        by_level = {"error": 0, "warning": 0, "note": 0}
         for run in data["runs"]:
             for result in run.get("results") or []:
                 new += 1
-                if not is_advisory and result_level(result, run) in blocking_levels:
+                level = result_level(result, run)
+                by_level[level if level in by_level else "note"] += 1
+                if not is_advisory and level in blocking_levels:
                     block += 1
                     blocking.append(f"{tool}: {describe(result)}")
         full_report = report_dir / "full" / f"{tool}.json"
         total = count_results(full_report) if full_report.exists() else new
-        rows.append((tool, total, new, block, new - block, "advisory only" if is_advisory else "gating"))
+        rows.append((tool, total, new, by_level["error"], by_level["warning"], by_level["note"], block,
+                     "advisory only" if is_advisory else "gating"))
 
     failed = bool(blocking)
     lines = [
         "## Static analysis gate: " + ("❌ FAILED" if failed else "✅ PASSED"),
         "",
-        f"Scope: `{args.scope}` · blocking levels: `{', '.join(sorted(blocking_levels))}`",
+        f"Scope: `{args.scope}` · blocking levels: `{', '.join(sorted(blocking_levels)) or 'none (report only)'}`",
         "",
-        "| Tool | Findings (scanned files) | New in this change | Blocking | Advisory | Mode |",
-        "|---|---:|---:|---:|---:|---|",
+        "| Tool | Findings (scanned files) | New in this change | error | warning | note | Blocking | Mode |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
     ]
-    lines += [f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} | {r[4]} | {r[5]} |" for r in rows]
+    lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
     if blocking:
         lines += ["", f"### Blocking findings ({len(blocking)})", ""]
         lines += [f"- {item}" for item in blocking[: args.max_items]]
@@ -573,6 +635,8 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     p.add_argument("--workspace", default=".")
     p.add_argument("--demote", action="append", help="Level remap per report, e.g. cppcheck:warning=note")
     p.add_argument("--rule-level", action="append", help="Set level by ruleId regex, e.g. ruff:^(E|W)=note")
+    p.add_argument("--advisory-paths", help="Regex of file paths whose findings never block (tests, fuzzing)")
+    p.add_argument("--advisory-paths-exempt", default="gitleaks", help="Reports not affected by --advisory-paths")
     p.set_defaults(func=cmd_normalize)
 
     p = sub.add_parser("filter", help="Keep only results touching changed code")
