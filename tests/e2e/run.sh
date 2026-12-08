@@ -70,9 +70,9 @@ check "reports owned by caller" test "$(stat -c %u "${WORK}/repo/sarif-reports/s
 echo "Scenario 2: clean change in a legacy file"
 git -C "${WORK}/repo" checkout -q main
 git -C "${WORK}/repo" checkout -q -b clean
+rm -rf "${WORK}/repo/sarif-reports"
 cp "${HERE}/pr/src/legacy.cpp" "${WORK}/repo/src/legacy.cpp"
 git_commit "clean change"
-rm -rf "${WORK}/repo/sarif-reports"
 set +e; run_scanner; rc=$?; set -e
 check "gate passes (exit 0)" test "${rc}" -eq 0
 

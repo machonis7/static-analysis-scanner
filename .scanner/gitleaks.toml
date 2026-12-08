@@ -5,6 +5,11 @@ title = "unified-static-scanner"
 [extend]
 useDefault = true
 
+# Scanner output may quote detected secrets; never report the reports themselves.
+[[allowlists]]
+description = "Unified scanner output"
+paths = ['''(^|/)(sarif-reports|\.scanner-build)/''']
+
 [[rules]]
 id = "url-embedded-credentials"
 description = "Credentials embedded in a connection string or URL (scheme://user:password@host)"
