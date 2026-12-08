@@ -68,13 +68,22 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ## Usage anywhere else (Jenkins, local)
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" \
-  -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
+docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.1.0
+  ghcr.io/machonis7/unified-static-scanner:1.1.1
 ```
 
-The image runs as an unprivileged user; `--user` makes the reports in the mounted workspace belong to the caller.
+The analysis never runs as root: the entrypoint drops privileges to the owner of the mounted workspace, so
+reports belong to the caller without extra flags. Environments that forbid starting as root can pass
+`--user "$(id -u):$(id -g)"` instead.
+
+Extending the image (extra linters or plugins) works as usual:
+
+```dockerfile
+FROM ghcr.io/machonis7/unified-static-scanner:1.1.1
+RUN /opt/scanner-venv/bin/pip install --no-cache-dir flake8-bugbear \
+ && npm install -g some-package
+```
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
 
@@ -123,8 +132,8 @@ Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool
 
 - Base `ubuntu:24.04` pinned by digest; every downloaded artifact (Node.js, ShellCheck, Opengrep, Cppcheck and
   Gitleaks sources, Opengrep rules) is verified against a SHA-256 checksum in the [Dockerfile](.scanner/Dockerfile).
-- No compiler toolchain beyond clang (no gcc/build-essential), no npm/pip in the final image; runs as uid 10001
-  under `tini`.
+- No compiler toolchain beyond clang (no gcc/build-essential); `tini` as PID 1; analysis runs as the workspace
+  owner (never root unless the workspace itself is root-owned); `pip` and `npm` kept for derived images.
 - Gitleaks is rebuilt from its release source with a current Go toolchain and patched modules, because the
   upstream binary embeds vulnerable Go libraries.
 - Every build: unit tests → image build → end-to-end test ([tests/e2e/run.sh](tests/e2e/run.sh)) → Trivy

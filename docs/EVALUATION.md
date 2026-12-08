@@ -1,6 +1,6 @@
 # Static Code Analysis for C/C++, Python and Bash — Tool Evaluation & Recommendation
 
-*Status: POC complete · Scanner release: `v1.1.0` (`ghcr.io/machonis7/unified-static-scanner:1.1.0`) · December 2026*
+*Status: POC complete · Scanner release: `v1.1.1` (`ghcr.io/machonis7/unified-static-scanner:1.1.1`) · December 2026*
 
 ## 1. Recommendation (TL;DR)
 
@@ -127,8 +127,8 @@ Interpretation:
 ## 7. Operations
 
 * Image: 324 MB compressed (403 MB before hardening), base pinned by digest, every tool version pinned and every
-  download checksum-verified, semver tags (`1.1.0`, `1.1`, `1`); reusable workflow `@v1`.
-* Supply chain: non-root image, Trivy scan in every build (0 fixable HIGH/CRITICAL at release; publishing blocked on
+  download checksum-verified, semver tags (`1.1.1`, `1.1`, `1`); reusable workflow `@v1`.
+* Supply chain: analysis runs as the workspace owner (never root), Trivy scan in every build (0 fixable HIGH/CRITICAL at release; publishing blocked on
   fixable CRITICAL), SBOM + provenance attestations, end-to-end test before publishing, actions pinned by SHA,
   Dependabot. Gitleaks is rebuilt from source because the upstream binary embeds vulnerable Go modules.
 * PR runtime on the demo repos: ≈45 s per job (scanner step 20–28 s, the rest is checkout, image pull, reviewdog and

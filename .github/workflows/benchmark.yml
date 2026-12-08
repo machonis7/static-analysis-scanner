@@ -7,7 +7,7 @@ on:
     inputs:
       image:
         type: string
-        default: ghcr.io/machonis7/unified-static-scanner:1.1.0
+        default: ghcr.io/machonis7/unified-static-scanner:1.1.1
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
 
       - name: Full scan
         env:
-          IMAGE: ${{ inputs.image || 'ghcr.io/machonis7/unified-static-scanner:1.1.0' }}
+          IMAGE: ${{ inputs.image || 'ghcr.io/machonis7/unified-static-scanner:1.1.1' }}
         run: |
           git rev-parse HEAD > commit.txt
           start=$(date +%s)

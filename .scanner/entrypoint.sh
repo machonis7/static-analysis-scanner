@@ -20,10 +20,22 @@ set -uo pipefail
 
 log() { echo "==> $*"; }
 
+# Drop root privileges to the owner of the workspace (uid 10001 if the workspace is root-owned).
+if [[ "$(id -u)" -eq 0 && "${SCANNER_RUN_AS_ROOT:-false}" != "true" ]]; then
+  ws_dir="${GITHUB_WORKSPACE:-$(pwd)}"
+  ws_uid="$(stat -c %u "${ws_dir}")"
+  ws_gid="$(stat -c %g "${ws_dir}")"
+  if [[ "${ws_uid}" -eq 0 ]]; then
+    echo "::warning::Workspace is owned by root; running the analysis as root. Pass --user to avoid this." >&2
+  else
+    exec setpriv --reuid="${ws_uid}" --regid="${ws_gid}" --clear-groups -- "$0" "$@"
+  fi
+fi
+
 WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
 cd "${WORKSPACE}" || exit 2
 if [[ ! -w "${WORKSPACE}" ]]; then
-  echo "::error::Workspace ${WORKSPACE} is not writable by uid $(id -u). Run the container with --user \"\$(id -u):\$(id -g)\"." >&2
+  echo "::error::Workspace ${WORKSPACE} is not writable by uid $(id -u). Run the container without --user or with the workspace owner's uid." >&2
   exit 2
 fi
 
