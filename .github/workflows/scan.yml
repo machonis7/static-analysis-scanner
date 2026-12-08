@@ -58,49 +58,6 @@ on:
         default: 30
 
 jobs:
-#     static-analysis:
-#       uses: machonis7/static-analysis-scanner/.github/workflows/scan.yml@v1
-#
-# Uploading to GitHub Code Scanning (upload-code-scanning: true) additionally needs
-# `security-events: write` and only works on public repositories or with GitHub Code Security.
-name: Unified Static Scan
-
-on:
-  workflow_call:
-    inputs:
-      image:
-        description: Scanner image reference (pin a version or digest for reproducible results)
-        type: string
-        default: ghcr.io/machonis7/unified-static-scanner:1.1.1
-      scan-scope:
-        description: "lines | files | full (default: lines for pull requests, full otherwise)"
-        type: string
-        default: ""
-      gate-levels:
-        description: Comma-separated SARIF levels that fail the job; empty never fails
-        type: string
-        default: error,warning
-      fail-on-duplication:
-        type: boolean
-        default: false
-      enable-misra:
-        description: Run the Cppcheck MISRA C:2012 addon (advisory)
-        type: boolean
-        default: false
-      reviewdog-reporter:
-        description: "github-pr-check | github-pr-review | none"
-        type: string
-        default: github-pr-check
-      upload-code-scanning:
-        description: Also upload SARIF to GitHub Code Scanning (public repos or GitHub Code Security only)
-        type: boolean
-        default: false
-      extra-env:
-        description: Extra KEY=VALUE lines passed to the scanner (e.g. EXCLUDE_DIRS, RUFF_SELECT)
-        type: string
-        default: ""
-
-jobs:
   scan:
     name: Unified Static Scanner
     runs-on: ubuntu-latest
