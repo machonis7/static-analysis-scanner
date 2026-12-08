@@ -22,11 +22,19 @@ log() { echo "==> $*"; }
 
 WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
 cd "${WORKSPACE}" || exit 2
-git config --global --add safe.directory "${WORKSPACE}"
+if [[ ! -w "${WORKSPACE}" ]]; then
+  echo "::error::Workspace ${WORKSPACE} is not writable by uid $(id -u). Run the container with --user \"\$(id -u):\$(id -g)\"." >&2
+  exit 2
+fi
 
 REPORT_DIR="${WORKSPACE}/sarif-reports"
 BUILD_DIR="${WORKSPACE}/.scanner-build"
 TMP_DIR="$(mktemp -d)"
+# The container may run as an arbitrary uid without a home directory: keep tool state in TMP_DIR
+# and trust the mounted repository without writing a global git config.
+export HOME="${TMP_DIR}/home"
+mkdir -p "${HOME}"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*"
 JOBS="$(nproc)"
 RULES_DIR="${SCANNER_RULES_DIR:-/opt/scanner/rules}"
 
