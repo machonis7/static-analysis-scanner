@@ -247,8 +247,12 @@ fi
 # ---------------------------------------------------------------------------
 if [[ ${#SH_FILES[@]} -gt 0 ]]; then
   log "[Bash] ShellCheck on ${#SH_FILES[@]} file(s)"
-  shellcheck --severity=warning --external-sources -f json "${SH_FILES[@]}" > "${TMP_DIR}/shellcheck.json"
-  shellcheck --severity=warning --external-sources -f gcc "${SH_FILES[@]}" | head -n 40
+  # One file per process: when a sourced file (e.g. a 8k-line library) is passed together with
+  # its callers, ShellCheck re-analyses it for every caller.
+  printf '%s\0' "${SH_FILES[@]}" | xargs -0 -n 1 -P "${JOBS}" shellcheck --severity=warning -f json \
+    > "${TMP_DIR}/shellcheck.json"
+  jq -r '.[] | "\(.file):\(.line):\(.column): \(.level): \(.message) [SC\(.code)]"' \
+    "${TMP_DIR}/shellcheck.json" 2>/dev/null | head -n 40
   to_sarif.py convert --tool shellcheck --input "${TMP_DIR}/shellcheck.json" \
     --output "${REPORT_DIR}/shellcheck.sarif" --workspace "${WORKSPACE}"
 fi

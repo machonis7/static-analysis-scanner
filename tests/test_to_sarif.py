@@ -147,6 +147,13 @@ class ConvertTest(unittest.TestCase):
         )
         self.assertEqual(results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "src/a.cpp")
 
+    def test_shellcheck_accepts_concatenated_arrays(self):
+        item = '{"file": "/ws/a.sh", "line": 3, "column": 1, "level": "warning", "code": 2034, "message": "x"}'
+        raw = f"[{item}]\n[]\n[{item}, {item}]\n"
+        results = to_sarif.convert_shellcheck(raw, Path("/ws"))["runs"][0]["results"]
+        self.assertEqual(len(results), 3)
+        self.assertEqual(results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "a.sh")
+
     def test_vulture_skips_unused_imports(self):
         text = (
             "app/h.py:6: unused import 'os' (90% confidence)\n"

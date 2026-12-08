@@ -225,13 +225,25 @@ def convert_clang_tidy(raw_text: str, workspace: Path) -> Dict[str, Any]:
     return build_sarif("clang-tidy", "https://clang.llvm.org/extra/clang-tidy/", rules, results)
 
 
+def iter_json_arrays(raw_text: str) -> Iterator[Dict[str, Any]]:
+    """Yield items from one or more concatenated JSON arrays (parallel ShellCheck output)."""
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        while pos < len(raw_text) and raw_text[pos].isspace():
+            pos += 1
+        if pos >= len(raw_text):
+            return
+        chunk, pos = decoder.raw_decode(raw_text, pos)
+        yield from chunk
+
+
 def convert_shellcheck(raw_text: str, workspace: Path) -> Dict[str, Any]:
     rules: Dict[str, Dict[str, Any]] = {}
     results: List[Dict[str, Any]] = []
     level_map = {"error": "error", "warning": "warning", "info": "note", "style": "note"}
 
-    items = json.loads(raw_text) if raw_text.strip() else []
-    for item in items:
+    for item in iter_json_arrays(raw_text):
         code = f"SC{item['code']}"
         start_line = int(item.get("line", 1))
         start_col = int(item.get("column", 1))
