@@ -1,5 +1,7 @@
 # Unified Static Analysis Scanner
 
+> Tool evaluation, coverage matrix, false-positive benchmark and recommendation: [docs/EVALUATION.md](docs/EVALUATION.md)
+
 Zero-license-cost, PR-native static analysis for **C, C++, Python and Bash**, packaged as one container image
 (`ghcr.io/machonis7/unified-static-scanner`) plus a reusable GitHub Actions workflow. It replaces SonarQube /
 GitHub Advanced Security for pull-request gating, emits SARIF 2.1.0, and runs the same way in Jenkins.
