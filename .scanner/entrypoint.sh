@@ -279,6 +279,9 @@ fi
 # 5. Secrets: Gitleaks (PR commit range, never line-filtered)
 # ---------------------------------------------------------------------------
 GL_ARGS=(--no-banner --redact --exit-code 0 --report-format sarif --report-path "${REPORT_DIR}/gitleaks.sarif")
+if [[ ! -f "${WORKSPACE}/.gitleaks.toml" ]]; then
+  GL_ARGS+=(--config "${GITLEAKS_CONFIG:-/opt/scanner/gitleaks.toml}")
+fi
 if [[ "${SCAN_SCOPE}" == "full" ]]; then
   log "[Secrets] Gitleaks over the working tree"
   gitleaks dir "${GL_ARGS[@]}" "${WORKSPACE}"

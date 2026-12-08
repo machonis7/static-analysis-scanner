@@ -112,6 +112,7 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/gitleaks /usr/local/bin/opengrep; \
     rm -rf /tmp/shellcheck-*
 
+COPY .scanner/gitleaks.toml /opt/scanner/gitleaks.toml
 COPY .scanner/rules /opt/scanner/rules/custom
 COPY --from=rules /out /opt/scanner/rules/registry
 COPY .scanner/to_sarif.py /usr/local/bin/to_sarif.py

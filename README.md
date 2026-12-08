@@ -15,7 +15,7 @@ GitHub Advanced Security for pull-request gating, emits SARIF 2.1.0, and runs th
 | Coding standards | CERT C/C++ (clang-tidy `cert-*`), MISRA C:2012 via Cppcheck addon (opt-in) | PEP 8 (Ruff `E`/`W`/`N`) | ShellCheck |
 | Code quality (complexity, smells, dead code) | `readability-function-cognitive-complexity`, `misc-unused-*`, Cppcheck style | Ruff `C90`/`SIM`/`UP`, Vulture | ShellCheck |
 | Duplication | jscpd | jscpd | jscpd |
-| Hardcoded secrets | Gitleaks | Gitleaks | Gitleaks |
+| Hardcoded secrets | Gitleaks (+ URL credentials, password literals) | Gitleaks | Gitleaks |
 
 All tool versions are pinned in [`.scanner/Dockerfile`](.scanner/Dockerfile).
 
@@ -68,7 +68,7 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ```bash
 docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.0.3
+  ghcr.io/machonis7/unified-static-scanner:1.0.4
 ```
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
@@ -104,6 +104,9 @@ Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool
   (Flask, Django, Starlette/FastAPI); path traversal only considers web input. C/C++ sources: `argv`, `getenv`,
   `fgets`/`read`/`recv`/`scanf`/`std::cin`. Cross-file flows are followed for Python and C++; for plain C
   only flows within one file (across functions) are tracked.
+- [`.scanner/gitleaks.toml`](.scanner/gitleaks.toml) – Gitleaks defaults plus `url-embedded-credentials`
+  (`scheme://user:pass@host`) and `hardcoded-password` (password/secret literals with special characters), which the
+  built-in rules miss. A repository `.gitleaks.toml` replaces it; use `.gitleaksignore` for accepted fixtures.
 - [`.scanner/registry-rules.txt`](.scanner/registry-rules.txt) – curated subset of
   [opengrep-rules](https://github.com/opengrep/opengrep-rules) (pinned commit, LGPL-2.1 + Commons Clause:
   free for internal use, may not be resold). All Python taint rules are included; pattern rules that duplicate
