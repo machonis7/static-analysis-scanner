@@ -68,6 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 ARG NODE_VERSION=22.23.5
 ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+ARG NPM_VERSION=12.2.3
 ARG JSCPD_VERSION=4.3.0
 ARG SHELLCHECK_VERSION=0.12.0
 ARG SHELLCHECK_SHA256=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
@@ -78,12 +79,14 @@ ARG OPENGREP_RULES_SHA256=9a5f1cd5c625418cc1c776120123e2d4371df9bb66e099426b17c3
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /tmp/dl
-# Node.js runtime for jscpd; npm is kept so derived images can add packages.
+# Node.js runtime for jscpd; npm is kept so derived images can add packages. The npm bundled with
+# Node 22 ships vulnerable dependencies, so it is replaced with a current pinned release.
 RUN fetch() { curl -fsSL "$1" -o "$2" && echo "$3  $2" | sha256sum -c -; } \
     && export PATH="/out/node/bin:${PATH}" \
     && mkdir -p /out/bin /out/node /out/rules \
     && fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" node.tar.xz "${NODE_SHA256}" \
     && tar -xJf node.tar.xz -C /out/node --strip-components=1 \
+    && /out/node/bin/npm install -g --prefix /out/node --no-audit --no-fund "npm@${NPM_VERSION}" \
     && /out/node/bin/npm install -g --prefix /out/jscpd --omit=dev --no-audit --no-fund "jscpd@${JSCPD_VERSION}" \
     && rm -rf /out/node/share /out/node/*.md \
     && find /out/jscpd -type f \( -name '*.md' -o -name '*.map' -o -name '*.ts' \) -delete \
