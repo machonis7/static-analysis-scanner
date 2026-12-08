@@ -15,7 +15,7 @@
 #   EXCLUDE_DIRS          Comma-separated directories skipped by all tools
 #   ADVISORY_PATHS        Regex of paths (tests, fuzzing, examples) whose findings never block; empty disables
 #   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES /
-#   VULTURE_MIN_CONFIDENCE / OPENGREP_INTERFILE_DEPTH  Tool tuning (see README)
+#   VULTURE_MIN_CONFIDENCE / OPENGREP_INTERFILE_DEPTH / SHELLCHECK_SEVERITY  Tool tuning (see README)
 set -uo pipefail
 
 log() { echo "==> $*"; }
@@ -43,6 +43,7 @@ RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|F401|F403|F405)}"
 ADVISORY_PATHS="${ADVISORY_PATHS-(^|/)(tests?|testing|testdata|fuzz|fuzzing|examples?|benchmarks?)/|(^|/)test_[^/]*\.py\$|_test\.(py|c|cc|cpp)\$}"
 VULTURE_MIN_CONFIDENCE="${VULTURE_MIN_CONFIDENCE:-60}"
 OPENGREP_INTERFILE_DEPTH="${OPENGREP_INTERFILE_DEPTH:-5}"
+SHELLCHECK_SEVERITY="${SHELLCHECK_SEVERITY:-info}"
 
 trap 'rm -rf "${TMP_DIR}" "${BUILD_DIR}"' EXIT
 rm -rf "${REPORT_DIR}"
@@ -249,7 +250,7 @@ if [[ ${#SH_FILES[@]} -gt 0 ]]; then
   log "[Bash] ShellCheck on ${#SH_FILES[@]} file(s)"
   # One file per process: when a sourced file (e.g. a 8k-line library) is passed together with
   # its callers, ShellCheck re-analyses it for every caller.
-  printf '%s\0' "${SH_FILES[@]}" | xargs -0 -n 1 -P "${JOBS}" shellcheck --severity=warning -f json \
+  printf '%s\0' "${SH_FILES[@]}" | xargs -0 -n 1 -P "${JOBS}" shellcheck --severity="${SHELLCHECK_SEVERITY}" -f json \
     > "${TMP_DIR}/shellcheck.json"
   jq -r '.[] | "\(.file):\(.line):\(.column): \(.level): \(.message) [SC\(.code)]"' \
     "${TMP_DIR}/shellcheck.json" 2>/dev/null | head -n 40

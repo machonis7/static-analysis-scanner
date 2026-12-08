@@ -23,7 +23,7 @@ on:
       image:
         description: Scanner image reference (pin a version or digest for reproducible results)
         type: string
-        default: ghcr.io/machonis7/unified-static-scanner:1.0.2
+        default: ghcr.io/machonis7/unified-static-scanner:1.0.3
       scan-scope:
         description: "lines | files | full (default: lines for pull requests, full otherwise)"
         type: string
