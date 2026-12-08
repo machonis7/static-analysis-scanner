@@ -162,6 +162,7 @@ if [[ ${#CPP_FILES[@]} -gt 0 ]]; then
     TIDY_ARGS+=("--checks=${CLANG_TIDY_CHECKS}" "--warnings-as-errors=${CLANG_TIDY_WERROR}")
   fi
   export TMP_DIR
+  # shellcheck disable=SC2016  # the script is expanded by the inner bash, not here
   printf '%s\0' "${CPP_FILES[@]}" | xargs -0 -n 1 -P "${JOBS}" bash -c '
     file="${!#}"
     clang-tidy "${@:1:$#-1}" "${file}" > "${TMP_DIR}/tidy-$(printf %s "${file}" | md5sum | cut -c1-16).txt" 2>&1

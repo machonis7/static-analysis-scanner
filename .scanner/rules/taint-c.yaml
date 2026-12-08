@@ -23,18 +23,23 @@ rules:
   - pattern: argv[$I]
   - pattern: getenv(...)
   - pattern: std::getenv(...)
+  - pattern: std::getenv(...)
   - pattern: secure_getenv(...)
   - by-side-effect: true
     patterns:
     - pattern-either:
       - pattern: fgets($BUF, ...)
+      - pattern: std::fgets($BUF, ...)
       - pattern: gets($BUF)
       - pattern: read($FD, $BUF, ...)
       - pattern: recv($FD, $BUF, ...)
       - pattern: recvfrom($FD, $BUF, ...)
       - pattern: fread($BUF, ...)
+      - pattern: std::fread($BUF, ...)
       - pattern: scanf($FMT, ..., $BUF, ...)
+      - pattern: std::scanf($FMT, ..., $BUF, ...)
       - pattern: fscanf($F, $FMT, ..., $BUF, ...)
+      - pattern: std::fscanf($F, $FMT, ..., $BUF, ...)
       - pattern: std::getline($IN, $BUF, ...)
       - pattern: std::cin >> $BUF
     - focus-metavariable: $BUF
@@ -42,6 +47,7 @@ rules:
   - pattern: system(...)
   - pattern: std::system(...)
   - pattern: popen(...)
+  - pattern: std::popen(...)
   - pattern: execl(...)
   - pattern: execlp(...)
   - pattern: execle(...)
@@ -51,22 +57,43 @@ rules:
   - pattern: snprintf($D, $N, $F, ..., $S, ...)
     from: $S
     to: $D
+  - pattern: std::snprintf($D, $N, $F, ..., $S, ...)
+    from: $S
+    to: $D
   - pattern: sprintf($D, $F, ..., $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::sprintf($D, $F, ..., $S, ...)
     from: $S
     to: $D
   - pattern: strcpy($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcpy($D, $S)
+    from: $S
+    to: $D
   - pattern: strncpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::strncpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: strcat($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcat($D, $S)
+    from: $S
+    to: $D
   - pattern: strncat($D, $S, ...)
     from: $S
     to: $D
+  - pattern: std::strncat($D, $S, ...)
+    from: $S
+    to: $D
   - pattern: memcpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::memcpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: $D.append($S)
@@ -98,18 +125,23 @@ rules:
   - pattern: argv[$I]
   - pattern: getenv(...)
   - pattern: std::getenv(...)
+  - pattern: std::getenv(...)
   - pattern: secure_getenv(...)
   - by-side-effect: true
     patterns:
     - pattern-either:
       - pattern: fgets($BUF, ...)
+      - pattern: std::fgets($BUF, ...)
       - pattern: gets($BUF)
       - pattern: read($FD, $BUF, ...)
       - pattern: recv($FD, $BUF, ...)
       - pattern: recvfrom($FD, $BUF, ...)
       - pattern: fread($BUF, ...)
+      - pattern: std::fread($BUF, ...)
       - pattern: scanf($FMT, ..., $BUF, ...)
+      - pattern: std::scanf($FMT, ..., $BUF, ...)
       - pattern: fscanf($F, $FMT, ..., $BUF, ...)
+      - pattern: std::fscanf($F, $FMT, ..., $BUF, ...)
       - pattern: std::getline($IN, $BUF, ...)
       - pattern: std::cin >> $BUF
     - focus-metavariable: $BUF
@@ -117,31 +149,56 @@ rules:
   - patterns:
     - pattern-either:
       - pattern-inside: printf($FMT, ...)
+      - pattern-inside: std::printf($FMT, ...)
       - pattern-inside: fprintf($S, $FMT, ...)
+      - pattern-inside: std::fprintf($S, $FMT, ...)
       - pattern-inside: sprintf($D, $FMT, ...)
+      - pattern-inside: std::sprintf($D, $FMT, ...)
       - pattern-inside: snprintf($D, $N, $FMT, ...)
+      - pattern-inside: std::snprintf($D, $N, $FMT, ...)
       - pattern-inside: syslog($P, $FMT, ...)
     - pattern: $FMT
   pattern-propagators:
   - pattern: snprintf($D, $N, $F, ..., $S, ...)
     from: $S
     to: $D
+  - pattern: std::snprintf($D, $N, $F, ..., $S, ...)
+    from: $S
+    to: $D
   - pattern: sprintf($D, $F, ..., $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::sprintf($D, $F, ..., $S, ...)
     from: $S
     to: $D
   - pattern: strcpy($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcpy($D, $S)
+    from: $S
+    to: $D
   - pattern: strncpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::strncpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: strcat($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcat($D, $S)
+    from: $S
+    to: $D
   - pattern: strncat($D, $S, ...)
     from: $S
     to: $D
+  - pattern: std::strncat($D, $S, ...)
+    from: $S
+    to: $D
   - pattern: memcpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::memcpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: $D.append($S)
@@ -174,18 +231,23 @@ rules:
   - pattern: argv[$I]
   - pattern: getenv(...)
   - pattern: std::getenv(...)
+  - pattern: std::getenv(...)
   - pattern: secure_getenv(...)
   - by-side-effect: true
     patterns:
     - pattern-either:
       - pattern: fgets($BUF, ...)
+      - pattern: std::fgets($BUF, ...)
       - pattern: gets($BUF)
       - pattern: read($FD, $BUF, ...)
       - pattern: recv($FD, $BUF, ...)
       - pattern: recvfrom($FD, $BUF, ...)
       - pattern: fread($BUF, ...)
+      - pattern: std::fread($BUF, ...)
       - pattern: scanf($FMT, ..., $BUF, ...)
+      - pattern: std::scanf($FMT, ..., $BUF, ...)
       - pattern: fscanf($F, $FMT, ..., $BUF, ...)
+      - pattern: std::fscanf($F, $FMT, ..., $BUF, ...)
       - pattern: std::getline($IN, $BUF, ...)
       - pattern: std::cin >> $BUF
     - focus-metavariable: $BUF
@@ -193,30 +255,55 @@ rules:
   - patterns:
     - pattern-either:
       - pattern-inside: strcpy($D, $SRC)
+      - pattern-inside: std::strcpy($D, $SRC)
       - pattern-inside: strcat($D, $SRC)
+      - pattern-inside: std::strcat($D, $SRC)
       - pattern-inside: sprintf($D, $F, ..., $SRC, ...)
+      - pattern-inside: std::sprintf($D, $F, ..., $SRC, ...)
       - pattern-inside: memcpy($D, $S, $SRC)
+      - pattern-inside: std::memcpy($D, $S, $SRC)
     - pattern: $SRC
   pattern-propagators:
   - pattern: snprintf($D, $N, $F, ..., $S, ...)
     from: $S
     to: $D
+  - pattern: std::snprintf($D, $N, $F, ..., $S, ...)
+    from: $S
+    to: $D
   - pattern: sprintf($D, $F, ..., $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::sprintf($D, $F, ..., $S, ...)
     from: $S
     to: $D
   - pattern: strcpy($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcpy($D, $S)
+    from: $S
+    to: $D
   - pattern: strncpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::strncpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: strcat($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcat($D, $S)
+    from: $S
+    to: $D
   - pattern: strncat($D, $S, ...)
     from: $S
     to: $D
+  - pattern: std::strncat($D, $S, ...)
+    from: $S
+    to: $D
   - pattern: memcpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::memcpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: $D.append($S)
@@ -249,18 +336,23 @@ rules:
   - pattern: argv[$I]
   - pattern: getenv(...)
   - pattern: std::getenv(...)
+  - pattern: std::getenv(...)
   - pattern: secure_getenv(...)
   - by-side-effect: true
     patterns:
     - pattern-either:
       - pattern: fgets($BUF, ...)
+      - pattern: std::fgets($BUF, ...)
       - pattern: gets($BUF)
       - pattern: read($FD, $BUF, ...)
       - pattern: recv($FD, $BUF, ...)
       - pattern: recvfrom($FD, $BUF, ...)
       - pattern: fread($BUF, ...)
+      - pattern: std::fread($BUF, ...)
       - pattern: scanf($FMT, ..., $BUF, ...)
+      - pattern: std::scanf($FMT, ..., $BUF, ...)
       - pattern: fscanf($F, $FMT, ..., $BUF, ...)
+      - pattern: std::fscanf($F, $FMT, ..., $BUF, ...)
       - pattern: std::getline($IN, $BUF, ...)
       - pattern: std::cin >> $BUF
     - focus-metavariable: $BUF
@@ -270,30 +362,53 @@ rules:
   - patterns:
     - pattern-either:
       - pattern-inside: fopen($P, ...)
+      - pattern-inside: std::fopen($P, ...)
       - pattern-inside: open($P, ...)
       - pattern-inside: unlink($P)
       - pattern-inside: remove($P)
+      - pattern-inside: std::remove($P)
     - pattern: $P
   pattern-propagators:
   - pattern: snprintf($D, $N, $F, ..., $S, ...)
     from: $S
     to: $D
+  - pattern: std::snprintf($D, $N, $F, ..., $S, ...)
+    from: $S
+    to: $D
   - pattern: sprintf($D, $F, ..., $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::sprintf($D, $F, ..., $S, ...)
     from: $S
     to: $D
   - pattern: strcpy($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcpy($D, $S)
+    from: $S
+    to: $D
   - pattern: strncpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::strncpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: strcat($D, $S)
     from: $S
     to: $D
+  - pattern: std::strcat($D, $S)
+    from: $S
+    to: $D
   - pattern: strncat($D, $S, ...)
     from: $S
     to: $D
+  - pattern: std::strncat($D, $S, ...)
+    from: $S
+    to: $D
   - pattern: memcpy($D, $S, ...)
+    from: $S
+    to: $D
+  - pattern: std::memcpy($D, $S, ...)
     from: $S
     to: $D
   - pattern: $D.append($S)
