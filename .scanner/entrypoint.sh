@@ -202,7 +202,8 @@ if [[ ${#CPP_FILES[@]} -gt 0 ]]; then
     for f in "${CPP_FILES[@]}"; do [[ "${f}" == *.c ]] && MISRA_FILES+=("${f}"); done
     if [[ ${#MISRA_FILES[@]} -gt 0 ]]; then
       log "[C/C++] Cppcheck MISRA C:2012 addon on ${#MISRA_FILES[@]} C file(s)"
-      cppcheck --addon=misra --quiet -j "${JOBS}" --suppress=missingIncludeSystem --suppress=missingInclude \
+      # MISRA violations are emitted with Cppcheck severity "style", so it must be enabled.
+      cppcheck --addon=misra --enable=style --quiet -j "${JOBS}" --suppress=missingIncludeSystem --suppress=missingInclude \
         --output-format=sarif "--output-file=${TMP_DIR}/misra.sarif" "${MISRA_FILES[@]}"
       jq '.runs[].results |= map(select(.ruleId | test("^misra-c20")))' "${TMP_DIR}/misra.sarif" \
         > "${REPORT_DIR}/cppcheck-misra.sarif" 2>/dev/null || true

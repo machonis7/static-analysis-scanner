@@ -68,7 +68,7 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ```bash
 docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.0.4
+  ghcr.io/machonis7/unified-static-scanner:1.0.5
 ```
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
