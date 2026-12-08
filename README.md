@@ -68,10 +68,13 @@ Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `e
 ## Usage anywhere else (Jenkins, local)
 
 ```bash
-docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
   -e BASE_REF=main -e SCAN_SCOPE=lines \
-  ghcr.io/machonis7/unified-static-scanner:1.0.6
+  ghcr.io/machonis7/unified-static-scanner:1.1.0
 ```
+
+The image runs as an unprivileged user; `--user` makes the reports in the mounted workspace belong to the caller.
 
 In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
 
@@ -115,6 +118,19 @@ Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool
   [opengrep-rules](https://github.com/opengrep/opengrep-rules) (pinned commit, LGPL-2.1 + Commons Clause:
   free for internal use, may not be resold). All Python taint rules are included; pattern rules that duplicate
   ShellCheck/Bandit/clang-tidy are excluded.
+
+## Image security and supply chain
+
+- Base `ubuntu:24.04` pinned by digest; every downloaded artifact (Node.js, ShellCheck, Opengrep, Cppcheck and
+  Gitleaks sources, Opengrep rules) is verified against a SHA-256 checksum in the [Dockerfile](.scanner/Dockerfile).
+- No compiler toolchain beyond clang (no gcc/build-essential), no npm/pip in the final image; runs as uid 10001
+  under `tini`.
+- Gitleaks is rebuilt from its release source with a current Go toolchain and patched modules, because the
+  upstream binary embeds vulnerable Go libraries.
+- Every build: unit tests → image build → end-to-end test ([tests/e2e/run.sh](tests/e2e/run.sh)) → Trivy
+  vulnerability scan (publishing is blocked by fixable CRITICAL findings; results in the Security tab) → push with
+  SBOM and SLSA provenance attestations.
+- Third-party actions are pinned by commit SHA; Dependabot updates actions and the base image weekly.
 
 ## Releasing
 
