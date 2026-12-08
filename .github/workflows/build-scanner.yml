@@ -7,12 +7,14 @@ on:
     paths:
       - ".scanner/**"
       - "tests/**"
-      - ".github/workflows/build-scanner.yml"
+      - "templates/**"
+      - ".github/workflows/**"
   pull_request:
     paths:
       - ".scanner/**"
       - "tests/**"
-      - ".github/workflows/build-scanner.yml"
+      - "templates/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
@@ -36,6 +38,16 @@ jobs:
 
       - name: ShellCheck scripts
         run: shellcheck .scanner/entrypoint.sh tests/e2e/run.sh
+
+      - name: Lint workflows and templates (actionlint)
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o actionlint.tgz
+          echo "${ACTIONLINT_SHA256}  actionlint.tgz" | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint
+          ./actionlint .github/workflows/*.yml templates/static-analysis.yml
 
   build:
     name: Build, Test & Publish Image
