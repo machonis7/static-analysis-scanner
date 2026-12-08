@@ -1,0 +1,140 @@
+# Reusable static analysis gate.
+#
+# Caller example (.github/workflows/pr-gate.yml):
+#
+#   on:
+#     pull_request:
+#       branches: [ main ]
+#   permissions:
+#     contents: read
+#     pull-requests: write   # reviewdog comments
+#     checks: write          # reviewdog check annotations
+#   jobs:
+#     static-analysis:
+#       uses: machonis7/static-analysis-scanner/.github/workflows/scan.yml@v1
+#
+# Uploading to GitHub Code Scanning (upload-code-scanning: true) additionally needs
+# `security-events: write` and only works on public repositories or with GitHub Code Security.
+name: Unified Static Scan
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Scanner image reference (pin a version or digest for reproducible results)
+        type: string
+        default: ghcr.io/machonis7/unified-static-scanner:1.0.0
+      scan-scope:
+        description: "lines | files | full (default: lines for pull requests, full otherwise)"
+        type: string
+        default: ""
+      gate-levels:
+        description: Comma-separated SARIF levels that fail the job; empty never fails
+        type: string
+        default: error,warning
+      fail-on-duplication:
+        type: boolean
+        default: false
+      enable-misra:
+        description: Run the Cppcheck MISRA C:2012 addon (advisory)
+        type: boolean
+        default: false
+      reviewdog-reporter:
+        description: "github-pr-check | github-pr-review | none"
+        type: string
+        default: github-pr-check
+      upload-code-scanning:
+        description: Also upload SARIF to GitHub Code Scanning (public repos or GitHub Code Security only)
+        type: boolean
+        default: false
+      extra-env:
+        description: Extra KEY=VALUE lines passed to the scanner (e.g. EXCLUDE_DIRS, RUFF_SELECT)
+        type: string
+        default: ""
+
+jobs:
+  scan:
+    name: Unified Static Scanner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Run scanner
+        id: scan
+        env:
+          IMAGE: ${{ inputs.image }}
+          BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
+          SCAN_SCOPE: ${{ inputs.scan-scope || (github.event_name == 'pull_request' && 'lines' || 'full') }}
+          GATE_LEVELS: ${{ inputs.gate-levels }}
+          FAIL_ON_DUPLICATION: ${{ inputs.fail-on-duplication }}
+          ENABLE_MISRA: ${{ inputs.enable-misra }}
+          EXTRA_ENV: ${{ inputs.extra-env }}
+        run: |
+          printf '%s\n' "${EXTRA_ENV}" | grep -E '^[A-Z_][A-Z0-9_]*=' > "${RUNNER_TEMP}/scanner.env" || true
+          set +e
+          docker run --rm \
+            --env-file "${RUNNER_TEMP}/scanner.env" \
+            -e BASE_REF -e SCAN_SCOPE -e GATE_LEVELS -e FAIL_ON_DUPLICATION -e ENABLE_MISRA \
+            -e GITHUB_WORKSPACE=/workspace \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -w /workspace \
+            "${IMAGE}"
+          echo "exit-code=$?" >> "${GITHUB_OUTPUT}"
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [[ -f sarif-reports/summary.md ]]; then
+            cat sarif-reports/summary.md >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload SARIF artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sarif-reports
+          path: sarif-reports/
+          if-no-files-found: ignore
+
+      - name: Set up reviewdog
+        if: always() && github.event_name == 'pull_request' && inputs.reviewdog-reporter != 'none'
+        uses: reviewdog/action-setup@v1
+        with:
+          reviewdog_version: v0.21.3
+
+      - name: Annotate pull request (reviewdog)
+        if: always() && github.event_name == 'pull_request' && inputs.reviewdog-reporter != 'none'
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ github.token }}
+          REPORTER: ${{ inputs.reviewdog-reporter }}
+        run: |
+          shopt -s nullglob
+          for report in sarif-reports/*.sarif; do
+            tool="$(basename "${report}" .sarif)"
+            # Results are already filtered to the PR diff by the scanner (including taint flows
+            # whose sink lies outside the diff), so reviewdog must not filter them again.
+            reviewdog -f=sarif -name="${tool}" -reporter="${REPORTER}" \
+              -filter-mode=nofilter -fail-level=none < "${report}" || echo "::warning::reviewdog failed for ${tool}"
+          done
+
+      - name: Upload to GitHub Code Scanning
+        if: always() && inputs.upload-code-scanning && hashFiles('sarif-reports/*.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: sarif-reports
+          category: unified-static-scanner
+
+      - name: Enforce gate
+        if: always()
+        env:
+          SCAN_EXIT: ${{ steps.scan.outputs.exit-code }}
+        run: |
+          if [[ "${SCAN_EXIT}" != "0" ]]; then
+            echo "::error::Static analysis gate failed (scanner exit code ${SCAN_EXIT:-unknown}). See the job summary."
+            exit 1
+          fi
+          echo "Static analysis gate passed."

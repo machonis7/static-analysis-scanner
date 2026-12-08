@@ -1,241 +1,314 @@
 #!/usr/bin/env bash
+# Unified static scanner entrypoint.
+#
+# Configuration (environment variables):
+#   BASE_REF              Target branch of the pull request (default: $GITHUB_BASE_REF or main)
+#   SCAN_SCOPE            lines | files | full (default: lines)
+#                           lines - report only findings touching lines added/changed in the PR
+#                           files - report findings anywhere in files changed in the PR
+#                           full  - scan and report the whole repository (baseline / nightly)
+#   GATE_LEVELS           SARIF levels that fail the gate (default: error,warning; empty = never fail)
+#   ADVISORY_TOOLS        Reports that never fail the gate (default: jscpd,vulture,cppcheck-misra)
+#   FAIL_ON_DUPLICATION   true makes jscpd blocking (default: false)
+#   ENABLE_MISRA          true runs the Cppcheck MISRA C:2012 addon on .c files (default: false)
+#   COMPILE_COMMANDS_DIR  Directory with a pre-generated compile_commands.json
+#   EXCLUDE_DIRS          Comma-separated directories skipped by all tools
+#   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES /
+#   VULTURE_MIN_CONFIDENCE  Tool tuning (see README)
 set -uo pipefail
 
-WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
-cd "${WORKSPACE}"
+log() { echo "==> $*"; }
 
+WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
+cd "${WORKSPACE}" || exit 2
 git config --global --add safe.directory "${WORKSPACE}"
 
 REPORT_DIR="${WORKSPACE}/sarif-reports"
-TMP_DIR="$(mktemp -d)"
 BUILD_DIR="${WORKSPACE}/.scanner-build"
+TMP_DIR="$(mktemp -d)"
+JOBS="$(nproc)"
+RULES_DIR="${SCANNER_RULES_DIR:-/opt/scanner/rules}"
+
+SCAN_SCOPE="${SCAN_SCOPE:-lines}"
+GATE_LEVELS="${GATE_LEVELS-error,warning}"
+ADVISORY_TOOLS="${ADVISORY_TOOLS:-jscpd,vulture,cppcheck-misra}"
 FAIL_ON_DUPLICATION="${FAIL_ON_DUPLICATION:-false}"
+ENABLE_MISRA="${ENABLE_MISRA:-false}"
+EXCLUDE_DIRS="${EXCLUDE_DIRS:-.git,.scanner-build,sarif-reports,build,third_party,vendor,node_modules,.venv,venv}"
+CLANG_TIDY_CHECKS="${CLANG_TIDY_CHECKS:--*,clang-analyzer-*,bugprone-*,cert-*,misc-unused-*,readability-function-cognitive-complexity,-bugprone-easily-swappable-parameters,-cert-err58-cpp}"
+CLANG_TIDY_WERROR="${CLANG_TIDY_WERROR:-clang-analyzer-*,-clang-analyzer-deadcode.*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-undefined-memory-manipulation,bugprone-sizeof-expression,bugprone-infinite-loop,bugprone-unchecked-optional-access,cert-mem57-cpp,cert-str34-c,cert-flp30-c,cert-env33-c}"
+RUFF_SELECT="${RUFF_SELECT:-E,W,F,B,C90,N,UP,SIM}"
+RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|F401)}"
+VULTURE_MIN_CONFIDENCE="${VULTURE_MIN_CONFIDENCE:-60}"
 
-cleanup() {
-  rm -rf "${TMP_DIR}" "${BUILD_DIR}"
-}
-trap cleanup EXIT
-
+trap 'rm -rf "${TMP_DIR}" "${BUILD_DIR}"' EXIT
+rm -rf "${REPORT_DIR}"
 mkdir -p "${REPORT_DIR}"
-rm -f "${REPORT_DIR}"/*.sarif
 
-# Determine diff base ref
-BASE_BRANCH="${BASE_REF:-${GITHUB_BASE_REF:-main}}"
-if git rev-parse --verify "origin/${BASE_BRANCH}" >/dev/null 2>&1; then
-  DIFF_BASE="origin/${BASE_BRANCH}"
-elif git rev-parse --verify "${BASE_BRANCH}" >/dev/null 2>&1; then
-  DIFF_BASE="${BASE_BRANCH}"
-elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-  DIFF_BASE="HEAD~1"
-else
-  DIFF_BASE="$(git hash-object -t tree /dev/null)"
+if [[ "${FAIL_ON_DUPLICATION}" == "true" ]]; then
+  ADVISORY_TOOLS="$(echo ",${ADVISORY_TOOLS}," | sed 's/,jscpd,/,/g; s/^,//; s/,$//')"
 fi
 
-echo "==> Scanning repository: ${WORKSPACE}"
-echo "==> Diff base: ${DIFF_BASE}"
+IFS=',' read -r -a EXCLUDES <<< "${EXCLUDE_DIRS}"
+is_excluded() {
+  local file="$1" dir
+  for dir in "${EXCLUDES[@]}"; do
+    [[ -n "${dir}" && ( "${file}" == "${dir}/"* || "${file}" == *"/${dir}/"* ) ]] && return 0
+  done
+  return 1
+}
 
-mapfile -t CHANGED_FILES < <(git diff --name-only --diff-filter=ACMR "${DIFF_BASE}...HEAD" 2>/dev/null || git ls-files)
+# ---------------------------------------------------------------------------
+# Resolve diff base and target files
+# ---------------------------------------------------------------------------
+BASE_BRANCH="${BASE_REF:-${GITHUB_BASE_REF:-main}}"
+DIFF_BASE=""
+for candidate in "origin/${BASE_BRANCH}" "${BASE_BRANCH}"; do
+  if git rev-parse --verify --quiet "${candidate}" >/dev/null; then
+    DIFF_BASE="${candidate}"
+    break
+  fi
+done
+if [[ "${SCAN_SCOPE}" != "full" ]] && { [[ -z "${DIFF_BASE}" ]] || ! git merge-base "${DIFF_BASE}" HEAD >/dev/null 2>&1; }; then
+  echo "::warning::Base ref '${BASE_BRANCH}' not available (checkout needs fetch-depth: 0); falling back to a full scan."
+  SCAN_SCOPE="full"
+fi
 
-if [[ ${#CHANGED_FILES[@]} -eq 0 ]]; then
-  echo "No changed files detected against ${DIFF_BASE}. Nothing to scan."
+if [[ "${SCAN_SCOPE}" == "full" ]]; then
+  mapfile -t TARGETS < <(git ls-files)
+else
+  mapfile -t TARGETS < <(git diff --name-only --diff-filter=ACMR "${DIFF_BASE}...HEAD")
+fi
+
+log "Workspace: ${WORKSPACE}"
+log "Scope: ${SCAN_SCOPE}${DIFF_BASE:+ (diff base ${DIFF_BASE})}, ${#TARGETS[@]} target file(s)"
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  log "No changed files. Nothing to scan."
   exit 0
 fi
-
-echo "==> Changed files (${#CHANGED_FILES[@]}):"
-printf '    %s\n' "${CHANGED_FILES[@]}"
 
 CPP_FILES=()
 PY_FILES=()
 SH_FILES=()
 HEADER_CHANGED=0
-
-for f in "${CHANGED_FILES[@]}"; do
+for f in "${TARGETS[@]}"; do
   [[ -f "${f}" ]] || continue
+  is_excluded "${f}" && continue
   case "${f}" in
-    *.c|*.cc|*.cpp|*.cxx)
-      CPP_FILES+=("${f}")
-      ;;
-    *.h|*.hh|*.hpp|*.hxx)
-      HEADER_CHANGED=1
-      ;;
-    *.py)
-      PY_FILES+=("${f}")
-      ;;
-    *.sh|*.bash)
-      SH_FILES+=("${f}")
-      ;;
+    *.c|*.cc|*.cpp|*.cxx) CPP_FILES+=("${f}") ;;
+    *.h|*.hh|*.hpp|*.hxx|*.inl) HEADER_CHANGED=1 ;;
+    *.py) PY_FILES+=("${f}") ;;
+    *.sh|*.bash) SH_FILES+=("${f}") ;;
     *)
-      if head -n 1 "${f}" 2>/dev/null | grep -qE '^#!.*\b(bash|sh)\b'; then
+      if grep -qE '^#!.*\b(ba)?sh\b' <<< "$(head -n 1 "${f}" 2>/dev/null)"; then
         SH_FILES+=("${f}")
       fi
       ;;
   esac
 done
 
-# If any C/C++ header changed, expand scan to all tracked C/C++ translation units
-if [[ "${HEADER_CHANGED}" -eq 1 ]]; then
-  echo "==> C/C++ header changed; expanding scan to all tracked C/C++ source files."
-  mapfile -t ALL_CPP < <(git ls-files '*.c' '*.cc' '*.cpp' '*.cxx')
-  CPP_FILES=("${ALL_CPP[@]}")
+repo_files() {
+  local f
+  while IFS= read -r f; do
+    is_excluded "${f}" || printf '%s\n' "${f}"
+  done < <(git ls-files "$@")
+}
+
+if [[ "${HEADER_CHANGED}" -eq 1 && "${SCAN_SCOPE}" != "full" ]]; then
+  log "C/C++ header changed; analysing all translation units (findings are still filtered to changed code)."
+  mapfile -t CPP_FILES < <(repo_files '*.c' '*.cc' '*.cpp' '*.cxx')
 fi
+mapfile -t REPO_PY_FILES < <(repo_files '*.py')
 
-GATE_FAILED=0
+log "Tool versions:"
+{
+  clang-tidy --version | grep -m1 version
+  cppcheck --version
+  echo "ruff $(ruff --version | awk '{print $2}')"
+  bandit --version 2>/dev/null | head -n1
+  vulture --version
+  echo "shellcheck $(shellcheck --version | awk '/^version/ {print $2}')"
+  echo "opengrep $(opengrep --version 2>/dev/null)"
+  echo "gitleaks $(gitleaks version)"
+  echo "jscpd $(jscpd --version)"
+} 2>/dev/null | sed 's/^/    /'
 
-# 1. C/C++: clang-tidy + Cppcheck
+# ---------------------------------------------------------------------------
+# 1. C/C++: clang-tidy + Cppcheck (+ optional MISRA)
+# ---------------------------------------------------------------------------
 if [[ ${#CPP_FILES[@]} -gt 0 ]]; then
-  echo "==> [C/C++] Configuring clang-tidy & Cppcheck for ${#CPP_FILES[@]} file(s)..."
-  CLANG_TIDY_EXTRA_ARGS=()
-  if [[ -f "${WORKSPACE}/CMakeLists.txt" ]]; then
-    if cmake -S "${WORKSPACE}" -B "${BUILD_DIR}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null 2>&1; then
-      CLANG_TIDY_EXTRA_ARGS=(-p "${BUILD_DIR}")
+  log "[C/C++] clang-tidy + Cppcheck on ${#CPP_FILES[@]} file(s)"
+
+  CDB_DIR=""
+  if [[ -n "${COMPILE_COMMANDS_DIR:-}" && -f "${COMPILE_COMMANDS_DIR}/compile_commands.json" ]]; then
+    CDB_DIR="${COMPILE_COMMANDS_DIR}"
+  elif [[ -f "${WORKSPACE}/compile_commands.json" ]]; then
+    CDB_DIR="${WORKSPACE}"
+  elif [[ -f "${WORKSPACE}/CMakeLists.txt" ]]; then
+    if cmake -S "${WORKSPACE}" -B "${BUILD_DIR}" -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >"${TMP_DIR}/cmake.log" 2>&1; then
+      CDB_DIR="${BUILD_DIR}"
     else
-      echo "::warning::CMake configure failed; running clang-tidy without compile_commands.json"
+      echo "::warning::CMake configure failed; C/C++ analysis runs without compile_commands.json. Provide COMPILE_COMMANDS_DIR for accurate results."
+      tail -n 20 "${TMP_DIR}/cmake.log"
     fi
   fi
+  [[ -n "${CDB_DIR}" ]] && log "    compile_commands.json: ${CDB_DIR}"
 
-  CLANG_CHECKS="clang-analyzer-*,bugprone-*,cert-*,readability-function-cognitive-complexity"
-  CLANG_WERROR="clang-analyzer-*,bugprone-use-after-move,bugprone-dangling-handle,cert-err*,cert-mem*,cert-str*"
-
-  clang-tidy \
-    "${CLANG_TIDY_EXTRA_ARGS[@]}" \
-    --checks="-*,${CLANG_CHECKS}" \
-    --warnings-as-errors="${CLANG_WERROR}" \
-    "${CPP_FILES[@]}" \
-    > "${TMP_DIR}/clang-tidy.txt" 2>&1
-  CLANG_RC=$?
-  cat "${TMP_DIR}/clang-tidy.txt"
-
-  to_sarif.py \
-    --tool clang-tidy \
-    --input "${TMP_DIR}/clang-tidy.txt" \
-    --output "${REPORT_DIR}/clang-tidy.sarif" \
-    --workspace "${WORKSPACE}"
-
-  if [[ ${CLANG_RC} -ne 0 ]]; then
-    echo "::error::clang-tidy detected critical memory/UB/CERT issues."
-    GATE_FAILED=1
+  TIDY_ARGS=(--quiet "--header-filter=^${WORKSPACE}/.*")
+  [[ -n "${CDB_DIR}" ]] && TIDY_ARGS+=(-p "${CDB_DIR}")
+  if [[ -f "${WORKSPACE}/.clang-tidy" ]]; then
+    log "    using repository .clang-tidy configuration"
+  else
+    TIDY_ARGS+=("--checks=${CLANG_TIDY_CHECKS}" "--warnings-as-errors=${CLANG_TIDY_WERROR}")
   fi
+  export TMP_DIR
+  printf '%s\0' "${CPP_FILES[@]}" | xargs -0 -n 1 -P "${JOBS}" bash -c '
+    file="${!#}"
+    clang-tidy "${@:1:$#-1}" "${file}" > "${TMP_DIR}/tidy-$(printf %s "${file}" | md5sum | cut -c1-16).txt" 2>&1
+  ' _ "${TIDY_ARGS[@]}"
+  cat "${TMP_DIR}"/tidy-*.txt > "${TMP_DIR}/clang-tidy.txt" 2>/dev/null
+  grep -E ': (warning|error):' "${TMP_DIR}/clang-tidy.txt" | sort -u || true
+  to_sarif.py convert --tool clang-tidy --input "${TMP_DIR}/clang-tidy.txt" \
+    --output "${REPORT_DIR}/clang-tidy.sarif" --workspace "${WORKSPACE}"
 
   CPPCHECK_ARGS=(
-    --enable=warning,performance,portability
+    "--enable=warning,style,performance,portability"
     --inline-suppr
+    --quiet
+    -j "${JOBS}"
     --suppress=missingIncludeSystem
-    --error-exitcode=2
+    --suppress=missingInclude
+    --suppress=unusedFunction
+    --suppress=checkersReport
+    --suppress=unmatchedSuppression
     --output-format=sarif
-    --output-file="${REPORT_DIR}/cppcheck.sarif"
   )
-  if [[ -d "${WORKSPACE}/include" ]]; then
-    CPPCHECK_ARGS+=(-I "${WORKSPACE}/include")
+  if [[ -n "${CDB_DIR}" ]]; then
+    CPPCHECK_TARGETS=("--project=${CDB_DIR}/compile_commands.json")
+    for f in "${CPP_FILES[@]}"; do CPPCHECK_TARGETS+=("--file-filter=${WORKSPACE}/${f}"); done
+  else
+    CPPCHECK_TARGETS=("${CPP_FILES[@]}")
+    while IFS= read -r inc; do CPPCHECK_TARGETS+=(-I "${inc}"); done < <(find . -type d -name include -not -path './.git/*' | head -n 20)
   fi
+  cppcheck "${CPPCHECK_ARGS[@]}" "--output-file=${REPORT_DIR}/cppcheck.sarif" "${CPPCHECK_TARGETS[@]}"
 
-  cppcheck "${CPPCHECK_ARGS[@]}" "${CPP_FILES[@]}"
-  CPPCHECK_RC=$?
-
-  if [[ ${CPPCHECK_RC} -ne 0 ]]; then
-    echo "::error::Cppcheck detected warnings/UB/portability defects."
-    GATE_FAILED=1
-  fi
-fi
-
-# 2. Python: Ruff + Bandit
-if [[ ${#PY_FILES[@]} -gt 0 ]]; then
-  echo "==> [Python] Running Ruff & Bandit on ${#PY_FILES[@]} file(s)..."
-  ruff check \
-    --select E,F,W,B,S,C90,UP,SIM \
-    --output-format=sarif \
-    --output-file="${REPORT_DIR}/ruff.sarif" \
-    "${PY_FILES[@]}"
-  RUFF_RC=$?
-  if [[ ${RUFF_RC} -ne 0 ]]; then
-    echo "::error::Ruff detected lint/bug/complexity issues."
-    GATE_FAILED=1
-  fi
-
-  bandit \
-    -ll -ii \
-    -f sarif \
-    -o "${REPORT_DIR}/bandit.sarif" \
-    "${PY_FILES[@]}"
-  BANDIT_RC=$?
-  if [[ ${BANDIT_RC} -ne 0 ]]; then
-    echo "::error::Bandit detected medium/high security issues."
-    GATE_FAILED=1
-  fi
-fi
-
-# 3. Bash: ShellCheck
-if [[ ${#SH_FILES[@]} -gt 0 ]]; then
-  echo "==> [Bash] Running ShellCheck on ${#SH_FILES[@]} file(s)..."
-  shellcheck --severity=warning -f json "${SH_FILES[@]}" > "${TMP_DIR}/shellcheck.json"
-  SHELLCHECK_RC=$?
-
-  to_sarif.py \
-    --tool shellcheck \
-    --input "${TMP_DIR}/shellcheck.json" \
-    --output "${REPORT_DIR}/shellcheck.sarif" \
-    --workspace "${WORKSPACE}"
-
-  if [[ ${SHELLCHECK_RC} -ne 0 ]]; then
-    echo "::error::ShellCheck detected warnings/errors."
-    GATE_FAILED=1
-  fi
-fi
-
-# 4. Secrets: Gitleaks over PR commit range
-echo "==> [Secrets] Running Gitleaks over ${DIFF_BASE}..HEAD..."
-gitleaks git \
-  --no-banner \
-  --redact \
-  --report-format sarif \
-  --report-path "${REPORT_DIR}/gitleaks.sarif" \
-  --log-opts="${DIFF_BASE}..HEAD" \
-  "${WORKSPACE}"
-GITLEAKS_RC=$?
-if [[ ${GITLEAKS_RC} -ne 0 ]]; then
-  echo "::error::Gitleaks detected exposed secrets in PR commits."
-  GATE_FAILED=1
-fi
-
-# 5. Duplication: jscpd across changed files (advisory by default)
-echo "==> [Duplication] Running jscpd..."
-JSCPD_TARGETS=()
-for f in "${CHANGED_FILES[@]}"; do
-  [[ -f "${f}" ]] && JSCPD_TARGETS+=("${f}")
-done
-
-if [[ ${#JSCPD_TARGETS[@]} -gt 0 ]]; then
-  jscpd \
-    --min-lines 5 \
-    --min-tokens 30 \
-    --reporters console,sarif \
-    --output "${REPORT_DIR}" \
-    --ignore "**/.git/**,**/sarif-reports/**,**/.scanner-build/**" \
-    "${JSCPD_TARGETS[@]}" || true
-
-  if [[ -f "${REPORT_DIR}/jscpd-sarif.json" ]]; then
-    mv -f "${REPORT_DIR}/jscpd-sarif.json" "${REPORT_DIR}/jscpd-report.sarif"
-  fi
-
-  if [[ "${FAIL_ON_DUPLICATION}" == "true" ]] && [[ -f "${REPORT_DIR}/jscpd-report.sarif" ]]; then
-    DUP_COUNT="$(jq '[.runs[].results[]] | length' "${REPORT_DIR}/jscpd-report.sarif" 2>/dev/null || echo 0)"
-    if [[ "${DUP_COUNT}" -gt 0 ]]; then
-      echo "::error::jscpd detected ${DUP_COUNT} duplicated code block(s)."
-      GATE_FAILED=1
+  if [[ "${ENABLE_MISRA}" == "true" ]]; then
+    MISRA_FILES=()
+    for f in "${CPP_FILES[@]}"; do [[ "${f}" == *.c ]] && MISRA_FILES+=("${f}"); done
+    if [[ ${#MISRA_FILES[@]} -gt 0 ]]; then
+      log "[C/C++] Cppcheck MISRA C:2012 addon on ${#MISRA_FILES[@]} C file(s)"
+      cppcheck --addon=misra --quiet -j "${JOBS}" --suppress=missingIncludeSystem --suppress=missingInclude \
+        --output-format=sarif "--output-file=${TMP_DIR}/misra.sarif" "${MISRA_FILES[@]}"
+      jq '.runs[].results |= map(select(.ruleId | startswith("misra")))' "${TMP_DIR}/misra.sarif" \
+        > "${REPORT_DIR}/cppcheck-misra.sarif" 2>/dev/null || true
     fi
   fi
 fi
 
-# Sanitize empty/invalid SARIF artifacts and normalize URIs before upload-sarif
-to_sarif.py --prune-empty "${REPORT_DIR}" --workspace "${WORKSPACE}"
-chmod -R a+rwX "${REPORT_DIR}" || true
+# ---------------------------------------------------------------------------
+# 2. Python: Ruff + Bandit (+ Vulture dead code)
+# ---------------------------------------------------------------------------
+has_ruff_config() {
+  [[ -f ruff.toml || -f .ruff.toml ]] || grep -qE '^\[tool\.ruff' pyproject.toml 2>/dev/null
+}
 
-echo "==> Generated SARIF artifacts:"
-ls -la "${REPORT_DIR}" || true
+if [[ ${#PY_FILES[@]} -gt 0 ]]; then
+  log "[Python] Ruff + Bandit on ${#PY_FILES[@]} file(s)"
+  RUFF_RULES=()
+  if has_ruff_config; then
+    log "    using repository Ruff configuration"
+  else
+    RUFF_RULES=(--select "${RUFF_SELECT}")
+  fi
+  ruff check --no-cache --exit-zero "${RUFF_RULES[@]}" --output-format=sarif \
+    "--output-file=${REPORT_DIR}/ruff.sarif" "${PY_FILES[@]}"
+  ruff check --no-cache --exit-zero "${RUFF_RULES[@]}" --output-format=concise "${PY_FILES[@]}" | tail -n 40
 
-if [[ ${GATE_FAILED} -ne 0 ]]; then
-  echo "==> Static analysis gate FAILED."
-  exit 1
+  BANDIT_ARGS=(-q -ll -ii -f sarif -o "${REPORT_DIR}/bandit.sarif")
+  grep -qE '^\[tool\.bandit' pyproject.toml 2>/dev/null && BANDIT_ARGS+=(-c pyproject.toml)
+  bandit "${BANDIT_ARGS[@]}" "${PY_FILES[@]}" >/dev/null 2>&1 || true
+
+  if [[ ${#REPO_PY_FILES[@]} -gt 0 ]]; then
+    log "[Python] Vulture dead-code analysis over ${#REPO_PY_FILES[@]} repository file(s)"
+    VULTURE_EXTRA=()
+    [[ -f vulture_whitelist.py ]] && VULTURE_EXTRA+=(vulture_whitelist.py)
+    vulture --min-confidence "${VULTURE_MIN_CONFIDENCE}" "${REPO_PY_FILES[@]}" "${VULTURE_EXTRA[@]}" > "${TMP_DIR}/vulture.txt" 2>&1
+    to_sarif.py convert --tool vulture --input "${TMP_DIR}/vulture.txt" \
+      --output "${REPORT_DIR}/vulture.sarif" --workspace "${WORKSPACE}"
+  fi
 fi
 
-echo "==> Static analysis gate PASSED."
-exit 0
+# ---------------------------------------------------------------------------
+# 3. Bash: ShellCheck
+# ---------------------------------------------------------------------------
+if [[ ${#SH_FILES[@]} -gt 0 ]]; then
+  log "[Bash] ShellCheck on ${#SH_FILES[@]} file(s)"
+  shellcheck --severity=warning --external-sources -f json "${SH_FILES[@]}" > "${TMP_DIR}/shellcheck.json"
+  shellcheck --severity=warning --external-sources -f gcc "${SH_FILES[@]}" | head -n 40
+  to_sarif.py convert --tool shellcheck --input "${TMP_DIR}/shellcheck.json" \
+    --output "${REPORT_DIR}/shellcheck.sarif" --workspace "${WORKSPACE}"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Taint / data-flow: Opengrep (always repository-wide for cross-file flows)
+# ---------------------------------------------------------------------------
+if [[ $(( ${#CPP_FILES[@]} + ${#PY_FILES[@]} + ${#SH_FILES[@]} )) -gt 0 ]]; then
+  log "[Taint] Opengrep cross-file taint analysis (repository-wide)"
+  OG_ARGS=(scan --quiet --enable-interfile -j "${JOBS}" --timeout 60 --config "${RULES_DIR}")
+  [[ -d "${WORKSPACE}/.opengrep" ]] && OG_ARGS+=(--config "${WORKSPACE}/.opengrep")
+  for dir in "${EXCLUDES[@]}"; do [[ -n "${dir}" ]] && OG_ARGS+=(--exclude "${dir}"); done
+  opengrep "${OG_ARGS[@]}" "--sarif-output=${REPORT_DIR}/opengrep.sarif" "${WORKSPACE}" > "${TMP_DIR}/opengrep.txt" 2>&1
+  OG_RC=$?
+  if [[ ${OG_RC} -ne 0 && ${OG_RC} -ne 1 ]]; then
+    echo "::warning::Opengrep exited with code ${OG_RC}"
+    tail -n 20 "${TMP_DIR}/opengrep.txt"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Secrets: Gitleaks (PR commit range, never line-filtered)
+# ---------------------------------------------------------------------------
+GL_ARGS=(--no-banner --redact --exit-code 0 --report-format sarif --report-path "${REPORT_DIR}/gitleaks.sarif")
+if [[ "${SCAN_SCOPE}" == "full" ]]; then
+  log "[Secrets] Gitleaks over the working tree"
+  gitleaks dir "${GL_ARGS[@]}" "${WORKSPACE}"
+else
+  log "[Secrets] Gitleaks over commits ${DIFF_BASE}..HEAD"
+  gitleaks git "${GL_ARGS[@]}" --log-opts="${DIFF_BASE}..HEAD" "${WORKSPACE}"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. Duplication: jscpd (repository-wide, filtered to clones touching changes)
+# ---------------------------------------------------------------------------
+log "[Duplication] jscpd (repository-wide)"
+JSCPD_IGNORE=""
+for dir in "${EXCLUDES[@]}"; do [[ -n "${dir}" ]] && JSCPD_IGNORE+="**/${dir}/**,"; done
+jscpd \
+  --min-lines 5 \
+  --min-tokens 50 \
+  --format "c,cpp,python,bash" \
+  --gitignore \
+  --ignore "${JSCPD_IGNORE%,}" \
+  --reporters console,sarif \
+  --output "${TMP_DIR}/jscpd" \
+  "${WORKSPACE}" | grep -vE 'Auto-refactor|Support jscpd' || true
+[[ -f "${TMP_DIR}/jscpd/jscpd-sarif.json" ]] && mv -f "${TMP_DIR}/jscpd/jscpd-sarif.json" "${REPORT_DIR}/jscpd.sarif"
+
+# ---------------------------------------------------------------------------
+# Normalize, filter to changed code, evaluate gate
+# ---------------------------------------------------------------------------
+# Blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
+# Advisory (level=note): style, naming, modernisation, complexity, duplication, dead code.
+to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
+  --demote cppcheck:warning=note \
+  --rule-level "ruff:${RUFF_ADVISORY_RULES}=note"
+if [[ "${SCAN_SCOPE}" != "full" ]]; then
+  to_sarif.py filter --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
+    --diff-base "${DIFF_BASE}" --scope "${SCAN_SCOPE}" --exempt gitleaks
+fi
+to_sarif.py gate --report-dir "${REPORT_DIR}" --levels "${GATE_LEVELS}" --advisory "${ADVISORY_TOOLS}" \
+  --scope "${SCAN_SCOPE}" --summary "${REPORT_DIR}/summary.md"
+GATE_RC=$?
+
+chmod -R a+rwX "${REPORT_DIR}" 2>/dev/null || true
+exit "${GATE_RC}"

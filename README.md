@@ -1,11 +1,113 @@
 # Unified Static Analysis Scanner
 
-PR-native, zero-license-cost static analysis container image (`ghcr.io/machonis7/unified-static-scanner:latest`) replacing SonarQube across **C, C++, Python, and Bash**.
+Zero-license-cost, PR-native static analysis for **C, C++, Python and Bash**, packaged as one container image
+(`ghcr.io/machonis7/unified-static-scanner`) plus a reusable GitHub Actions workflow. It replaces SonarQube /
+GitHub Advanced Security for pull-request gating, emits SARIF 2.1.0, and runs the same way in Jenkins.
 
-## Included Tools (`ubuntu:24.04`)
+## What is scanned
 
-- **C/C++:** `clang-tidy` (`clang-analyzer-*`, `bugprone-*`, `cert-*`, `readability-function-cognitive-complexity`) + `Cppcheck` (`2.22.0`, native SARIF output)
-- **Python:** `Ruff` (lint, bugs, complexity, security rules) + `Bandit` (`-ll -ii -f sarif`)
-- **Bash:** `ShellCheck` (`--severity=warning`, converted to SARIF 2.1.0)
-- **Secrets:** `Gitleaks` (scanning PR commit range `${BASE_REF}..HEAD`)
-- **Duplication:** `jscpd` (SARIF 2.1.0 report)
+| Concern | C / C++ | Python | Bash |
+|---|---|---|---|
+| Memory safety (overflow, UAF, null deref, leaks) | clang-tidy `clang-analyzer-*`, Cppcheck, Opengrep UAF/double-free | – | – |
+| Undefined behaviour / runtime errors (uninit, overflow, div-by-zero) | clang-analyzer, Cppcheck | Ruff `F`/`B` | ShellCheck |
+| Taint / data-flow (untrusted input → dangerous call) | Opengrep custom taint rules (cross-function; cross-file for C++) | Opengrep taint rules (cross-file) | Opengrep `curl-eval`, `curl-pipe-bash` |
+| Security patterns | clang-tidy `cert-*`, `bugprone-*` | Bandit (`-ll -ii`) | ShellCheck |
+| Coding standards | CERT C/C++ (clang-tidy `cert-*`), MISRA C:2012 via Cppcheck addon (opt-in) | PEP 8 (Ruff `E`/`W`/`N`) | ShellCheck |
+| Code quality (complexity, smells, dead code) | `readability-function-cognitive-complexity`, `misc-unused-*`, Cppcheck style | Ruff `C90`/`SIM`/`UP`, Vulture | ShellCheck |
+| Duplication | jscpd | jscpd | jscpd |
+| Hardcoded secrets | Gitleaks | Gitleaks | Gitleaks |
+
+All tool versions are pinned in [`.scanner/Dockerfile`](.scanner/Dockerfile).
+
+## How the gate works
+
+1. **Target files** – files changed in the PR (`git diff --diff-filter=ACMR $BASE...HEAD`). A changed C/C++ header
+   expands the C/C++ analysis to every translation unit.
+2. **Repository-wide tools** – Opengrep (cross-file taint), jscpd (clones of existing code) and Vulture (dead code)
+   always analyse the whole repository; their results are filtered afterwards.
+3. **New-code filter** (`SCAN_SCOPE=lines`, default for PRs) – only findings touching lines added/changed in the PR
+   are kept. A finding counts as new if *any* of its locations does: primary location, related locations
+   (e.g. the other half of a clone) or data-flow steps (a new taint source reaching an old sink).
+   Gitleaks findings are never filtered: a secret committed and later removed in the same PR is still leaked.
+4. **Severity policy** – blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
+   Advisory (`level: note`, shown but not failing): style/PEP 8 naming, modernisation, complexity, Cppcheck style,
+   duplication (jscpd), dead code (Vulture), MISRA.
+5. **Outputs** – `sarif-reports/*.sarif` (filtered), `sarif-reports/full/*.json` (unfiltered),
+   `sarif-reports/summary.md` (Markdown table used as the GitHub job summary). Exit code 1 when the gate fails.
+
+## Usage in GitHub Actions
+
+```yaml
+# .github/workflows/pr-gate.yml
+name: Static Analysis Gate
+on:
+  pull_request:
+    branches: [ main ]
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+jobs:
+  static-analysis:
+    uses: machonis7/static-analysis-scanner/.github/workflows/scan.yml@v1
+```
+
+PR annotations are posted by [reviewdog](https://github.com/reviewdog/reviewdog) with the default `GITHUB_TOKEN`,
+so they work on **private repositories without GitHub Code Security**. `upload-sarif` to GitHub Code Scanning is
+optional (`upload-code-scanning: true`) because it requires a public repository or a GitHub Code Security license.
+
+Make the check blocking with a branch ruleset that requires `static-analysis / Unified Static Scanner`.
+
+Workflow inputs: `image`, `scan-scope`, `gate-levels`, `fail-on-duplication`, `enable-misra`,
+`reviewdog-reporter` (`github-pr-check` | `github-pr-review` | `none`), `upload-code-scanning`, `extra-env`.
+
+## Usage anywhere else (Jenkins, local)
+
+```bash
+docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspace \
+  -e BASE_REF=main -e SCAN_SCOPE=lines \
+  ghcr.io/machonis7/unified-static-scanner:1.0.0
+```
+
+In Jenkins, publish `sarif-reports/*.sarif` with the Warnings Next Generation plugin (`recordIssues(tools: [sarif(pattern: 'sarif-reports/*.sarif')])`).
+
+## Configuration (environment variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BASE_REF` | `$GITHUB_BASE_REF` or `main` | Target branch for the diff |
+| `SCAN_SCOPE` | `lines` | `lines`, `files` or `full` (baseline / nightly scan) |
+| `GATE_LEVELS` | `error,warning` | SARIF levels that fail the gate; empty never fails |
+| `ADVISORY_TOOLS` | `jscpd,vulture,cppcheck-misra` | Reports that never fail the gate |
+| `FAIL_ON_DUPLICATION` | `false` | Make jscpd blocking |
+| `ENABLE_MISRA` | `false` | Run the Cppcheck MISRA C:2012 addon on `.c` files |
+| `COMPILE_COMMANDS_DIR` | – | Use a pre-generated `compile_commands.json` (recommended for real C/C++ projects) |
+| `EXCLUDE_DIRS` | `.git,build,third_party,vendor,…` | Directories skipped by all tools |
+| `CLANG_TIDY_CHECKS`, `CLANG_TIDY_WERROR` | see `entrypoint.sh` | Ignored when the repository has a `.clang-tidy` |
+| `RUFF_SELECT`, `RUFF_ADVISORY_RULES` | `E,W,F,B,C90,N,UP,SIM`, `^(E\|W\|N\|UP\|SIM\|C9\|F401)` | Ignored/overridden by repository Ruff config |
+| `VULTURE_MIN_CONFIDENCE` | `60` | Vulture threshold; add `vulture_whitelist.py` for false positives |
+
+Repository-level configuration is respected: `.clang-tidy`, `ruff.toml` / `[tool.ruff]`, `[tool.bandit]`,
+`.gitleaks.toml`, `.opengrep/` (extra rules), `vulture_whitelist.py`, inline suppressions
+(`// cppcheck-suppress`, `// NOLINT`, `# noqa`, `# nosec`, `# shellcheck disable=`, `# nosemgrep`).
+
+## Rules
+
+- [`.scanner/rules/`](.scanner/rules) – custom Opengrep taint rules for Python and C/C++
+  (command injection, SQL injection, unsafe deserialization, format string, buffer overflow, path traversal).
+- [`.scanner/registry-rules.txt`](.scanner/registry-rules.txt) – curated subset of
+  [opengrep-rules](https://github.com/opengrep/opengrep-rules) (pinned commit, LGPL-2.1 + Commons Clause:
+  free for internal use, may not be resold). All Python taint rules are included; pattern rules that duplicate
+  ShellCheck/Bandit/clang-tidy are excluded.
+
+## Releasing
+
+Push a tag `vX.Y.Z` → images `X.Y.Z`, `X.Y`, `X` are published. Update the default `image` in
+[`scan.yml`](.github/workflows/scan.yml) and move the `v1` tag so callers using `@v1` get the new version.
+
+## Development
+
+```bash
+python3 -m unittest discover -s tests -v
+shellcheck .scanner/entrypoint.sh
+```
