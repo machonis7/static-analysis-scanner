@@ -23,7 +23,7 @@ on:
       image:
         description: Scanner image reference (pin a version or digest for reproducible results)
         type: string
-        default: ghcr.io/machonis7/unified-static-scanner:1.0.6
+        default: ghcr.io/machonis7/unified-static-scanner:1.1.0
       scan-scope:
         description: "lines | files | full (default: lines for pull requests, full otherwise)"
         type: string
@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -77,6 +77,7 @@ jobs:
           printf '%s\n' "${EXTRA_ENV}" | grep -E '^[A-Z_][A-Z0-9_]*=' > "${RUNNER_TEMP}/scanner.env" || true
           set +e
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
             --env-file "${RUNNER_TEMP}/scanner.env" \
             -e BASE_REF -e SCAN_SCOPE -e GATE_LEVELS -e FAIL_ON_DUPLICATION -e ENABLE_MISRA \
             -e GITHUB_WORKSPACE=/workspace \
@@ -94,7 +95,7 @@ jobs:
 
       - name: Upload SARIF artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sarif-reports
           path: sarif-reports/
@@ -102,7 +103,7 @@ jobs:
 
       - name: Set up reviewdog
         if: always() && github.event_name == 'pull_request' && inputs.reviewdog-reporter != 'none'
-        uses: reviewdog/action-setup@v1
+        uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
         with:
           reviewdog_version: v0.21.3
 
@@ -123,7 +124,7 @@ jobs:
 
       - name: Upload to GitHub Code Scanning
         if: always() && inputs.upload-code-scanning && hashFiles('sarif-reports/*.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: sarif-reports
           category: unified-static-scanner

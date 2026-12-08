@@ -17,44 +17,42 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   IMAGE: ghcr.io/machonis7/unified-static-scanner
+  LOCAL_TAG: unified-static-scanner:ci
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
 jobs:
   test:
     name: Lint & Unit Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Unit tests (to_sarif.py)
         run: python3 -m unittest discover -s tests -v
 
-      - name: ShellCheck entrypoint
-        run: shellcheck .scanner/entrypoint.sh
+      - name: ShellCheck scripts
+        run: shellcheck .scanner/entrypoint.sh tests/e2e/run.sh
 
-  build-and-push:
-    name: Build & Push Scanner Image
+  build:
+    name: Build, Test & Publish Image
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Image tags
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -64,15 +62,79 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long,prefix=
 
-      - name: Build and push unified-static-scanner
-        uses: docker/build-push-action@v7
+      - name: Build image for testing
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: .scanner/Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            SCANNER_VERSION=${{ steps.meta.outputs.version }}
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.LOCAL_TAG }}
+          build-args: SCANNER_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Image size
+        run: |
+          size=$(docker image inspect "${LOCAL_TAG}" --format '{{.Size}}')
+          echo "### Image size: $(( size / 1024 / 1024 )) MB (uncompressed)" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: End-to-end test
+        run: tests/e2e/run.sh "${LOCAL_TAG}"
+
+      - name: Install Trivy (checksum-verified)
+        run: |
+          curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o trivy.tgz
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz -C /usr/local/bin trivy && rm trivy.tgz
+
+      - name: Vulnerability scan (Trivy)
+        run: |
+          trivy image --quiet --scanners vuln --format sarif --output trivy.sarif "${LOCAL_TAG}"
+          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format table "${LOCAL_TAG}" \
+            | tee trivy.txt
+          {
+            echo "### Trivy: fixable HIGH/CRITICAL vulnerabilities"
+            echo '```'
+            cat trivy.txt
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          # Release gate: no fixable CRITICAL vulnerabilities.
+          trivy image --quiet --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "${LOCAL_TAG}"
+
+      - name: Upload Trivy results to Code Scanning
+        if: always() && hashFiles('trivy.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-image
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image with SBOM and provenance
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: .scanner/Dockerfile
+          platforms: linux/amd64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: SCANNER_VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+
+      - name: Published digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: echo "### Published \`${IMAGE}@${DIGEST}\`" >> "${GITHUB_STEP_SUMMARY}"
