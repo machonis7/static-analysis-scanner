@@ -68,6 +68,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 ARG NODE_VERSION=22.23.5
 ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
+ARG NPM_VERSION=12.2.3
 ARG JSCPD_VERSION=4.3.0
 ARG SHELLCHECK_VERSION=0.12.0
 ARG SHELLCHECK_SHA256=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
@@ -78,15 +79,16 @@ ARG OPENGREP_RULES_SHA256=9a5f1cd5c625418cc1c776120123e2d4371df9bb66e099426b17c3
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /tmp/dl
-# Node.js is only the runtime for jscpd: npm, corepack, headers and docs are dropped.
+# Node.js runtime for jscpd; npm is kept so derived images can add packages. The npm bundled with
+# Node 22 ships vulnerable dependencies, so it is replaced with a current pinned release.
 RUN fetch() { curl -fsSL "$1" -o "$2" && echo "$3  $2" | sha256sum -c -; } \
     && export PATH="/out/node/bin:${PATH}" \
     && mkdir -p /out/bin /out/node /out/rules \
     && fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" node.tar.xz "${NODE_SHA256}" \
     && tar -xJf node.tar.xz -C /out/node --strip-components=1 \
+    && /out/node/bin/npm install -g --prefix /out/node --no-audit --no-fund "npm@${NPM_VERSION}" \
     && /out/node/bin/npm install -g --prefix /out/jscpd --omit=dev --no-audit --no-fund "jscpd@${JSCPD_VERSION}" \
-    && rm -rf /out/node/lib/node_modules /out/node/include /out/node/share /out/node/bin/npm /out/node/bin/npx \
-        /out/node/bin/corepack /out/node/*.md /out/node/LICENSE \
+    && rm -rf /out/node/share /out/node/*.md \
     && find /out/jscpd -type f \( -name '*.md' -o -name '*.map' -o -name '*.ts' \) -delete \
     && fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" shellcheck.tar.xz "${SHELLCHECK_SHA256}" \
     && tar -xJf shellcheck.tar.xz && install -m 0755 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /out/bin/shellcheck \
@@ -154,7 +156,6 @@ RUN python3 -m venv /opt/scanner-venv \
         "ruff==${RUFF_VERSION}" \
         "bandit[sarif]==${BANDIT_VERSION}" \
         "vulture==${VULTURE_VERSION}" \
-    && /opt/scanner-venv/bin/pip uninstall -y pip \
     && find /opt/scanner-venv -type d -name '__pycache__' -prune -exec rm -rf {} +
 
 COPY --from=cppcheck-builder /opt/cppcheck-install/usr/local /usr/local
@@ -177,10 +178,10 @@ RUN mkdir -p /tmp/empty \
     && test -f /usr/local/share/Cppcheck/addons/misra.py \
     && rm -rf /tmp/empty /root/.opengrep /root/.semgrep
 
-# Runs as an unprivileged user. In CI pass `--user "$(id -u):$(id -g)"` so reports written
-# to the mounted workspace belong to the caller (the reusable workflow does this).
+# The analysis never runs as root. Started as root (default), the entrypoint immediately drops
+# to the owner of the mounted workspace, so reports belong to the caller without extra flags.
+# Started with `--user` (e.g. Kubernetes runAsNonRoot), that user is used as-is.
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin scanner
-USER 10001:10001
 WORKDIR /workspace
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

@@ -31,8 +31,9 @@ lacks_uri() {  # lacks_uri <report> <uri>
     "${WORK}/repo/sarif-reports/$1.sarif" >/dev/null 2>&1
 }
 
+USER_ARGS=(--user "$(id -u):$(id -g)")
 run_scanner() {
-  docker run --rm --user "$(id -u):$(id -g)" \
+  docker run --rm "${USER_ARGS[@]}" \
     -e BASE_REF=main -e GITHUB_WORKSPACE=/workspace \
     -v "${WORK}/repo:/workspace" -w /workspace "${IMAGE}" > "${WORK}/scan.log" 2>&1
 }
@@ -75,6 +76,18 @@ cp "${HERE}/pr/src/legacy.cpp" "${WORK}/repo/src/legacy.cpp"
 git_commit "clean change"
 set +e; run_scanner; rc=$?; set -e
 check "gate passes (exit 0)" test "${rc}" -eq 0
+
+echo "Scenario 3: default user (no --user flag) drops root to the workspace owner"
+rm -rf "${WORK}/repo/sarif-reports"
+USER_ARGS=()
+set +e; run_scanner; rc=$?; set -e
+check "gate passes (exit 0)" test "${rc}" -eq 0
+check "reports owned by workspace owner" test "$(stat -c %u "${WORK}/repo/sarif-reports/summary.md")" -eq "$(id -u)"
+check "analysis did not run as root" bash -c "! grep -q 'running the analysis as root' '${WORK}/scan.log'"
+
+echo "Scenario 4: extension points (pip, npm) are available"
+check "pip available" docker run --rm --entrypoint /opt/scanner-venv/bin/pip "${IMAGE}" --version
+check "npm available" docker run --rm --entrypoint /opt/node/bin/npm "${IMAGE}" --version
 
 if [[ ${FAILURES} -ne 0 ]]; then
   echo "${FAILURES} check(s) failed. Scanner output:"
