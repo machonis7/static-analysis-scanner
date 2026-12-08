@@ -30,6 +30,35 @@ RUN curl -fsSL "https://github.com/danmar/cppcheck/archive/refs/tags/${CPPCHECK_
     && rm -rf /tmp/cppcheck*
 
 # ---------------------------------------------------------------------------
+# Gitleaks, rebuilt from the release source with a current Go toolchain and patched
+# dependencies (the upstream v8.30.1 binary embeds Go 1.24.11 and vulnerable modules).
+# ---------------------------------------------------------------------------
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS gitleaks-builder
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GITLEAKS_VERSION=8.30.1
+ARG GITLEAKS_SRC_SHA256=e90fb266d75837e75894c778bf594ab8e2787f12dce5a62651f21b893eaf9abb
+# Module upgrades for CVEs reported by Trivy; remove once an upstream release includes them.
+ARG GITLEAKS_MODULE_UPGRADES="golang.org/x/crypto@v0.55.0 golang.org/x/text@v0.41.0 github.com/klauspost/compress@v1.18.7"
+ENV PATH="/usr/local/go/bin:${PATH}" GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-trimpath
+RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz \
+    && echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/go.tgz -C /usr/local \
+    && curl -fsSL "https://github.com/gitleaks/gitleaks/archive/refs/tags/v${GITLEAKS_VERSION}.tar.gz" -o /tmp/gitleaks.tgz \
+    && echo "${GITLEAKS_SRC_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c - \
+    && mkdir -p /src && tar -xzf /tmp/gitleaks.tgz -C /src --strip-components=1 \
+    && cd /src \
+    && go get ${GITLEAKS_MODULE_UPGRADES} \
+    && go mod tidy \
+    && go test ./... \
+    && go build -ldflags "-s -w -X=github.com/zricethezav/gitleaks/v8/version.Version=${GITLEAKS_VERSION}" -o /out/gitleaks . \
+    && /out/gitleaks version
+
+# ---------------------------------------------------------------------------
 # Downloaded tools (checksum-verified) and Opengrep community rules
 # ---------------------------------------------------------------------------
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS downloads
@@ -42,8 +71,6 @@ ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
 ARG JSCPD_VERSION=4.3.0
 ARG SHELLCHECK_VERSION=0.12.0
 ARG SHELLCHECK_SHA256=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
-ARG GITLEAKS_VERSION=8.30.1
-ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 ARG OPENGREP_VERSION=2.1.0
 ARG OPENGREP_SHA256=d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974
 ARG OPENGREP_RULES_SHA=f1d2b562b414783763fd02a6ed2736eaed622efa
@@ -63,13 +90,11 @@ RUN fetch() { curl -fsSL "$1" -o "$2" && echo "$3  $2" | sha256sum -c -; } \
     && find /out/jscpd -type f \( -name '*.md' -o -name '*.map' -o -name '*.ts' \) -delete \
     && fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" shellcheck.tar.xz "${SHELLCHECK_SHA256}" \
     && tar -xJf shellcheck.tar.xz && install -m 0755 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck" /out/bin/shellcheck \
-    && fetch "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks.tar.gz "${GITLEAKS_SHA256}" \
-    && tar -xzf gitleaks.tar.gz gitleaks && install -m 0755 gitleaks /out/bin/gitleaks \
     && fetch "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_x86" opengrep "${OPENGREP_SHA256}" \
     && install -m 0755 opengrep /out/bin/opengrep \
     && fetch "https://github.com/opengrep/opengrep-rules/archive/${OPENGREP_RULES_SHA}.tar.gz" rules.tar.gz "${OPENGREP_RULES_SHA256}" \
     && mkdir -p rules && tar -xzf rules.tar.gz -C rules --strip-components=1 \
-    && rm -rf /tmp/dl/*.tar.* /tmp/dl/opengrep /tmp/dl/gitleaks /tmp/dl/shellcheck-*
+    && rm -rf /tmp/dl/*.tar.* /tmp/dl/opengrep /tmp/dl/shellcheck-*
 
 COPY .scanner/registry-rules.txt /tmp/registry-rules.txt
 WORKDIR /tmp/dl/rules
@@ -136,6 +161,7 @@ COPY --from=cppcheck-builder /opt/cppcheck-install/usr/local /usr/local
 COPY --from=downloads /out/node /opt/node
 COPY --from=downloads /out/jscpd /opt/jscpd
 COPY --from=downloads /out/bin/ /usr/local/bin/
+COPY --from=gitleaks-builder /out/gitleaks /usr/local/bin/gitleaks
 COPY --from=downloads /out/rules /opt/scanner/rules/registry
 COPY .scanner/rules /opt/scanner/rules/custom
 COPY .scanner/gitleaks.toml /opt/scanner/gitleaks.toml
