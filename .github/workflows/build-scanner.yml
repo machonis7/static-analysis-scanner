@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: ghcr.io/machonis7/unified-static-scanner
+  IMAGE_NAME: unified-static-scanner
   LOCAL_TAG: unified-static-scanner:ci
   TRIVY_VERSION: "0.77.0"
   TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
@@ -48,6 +48,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Image name (ghcr.io/<owner>/unified-static-scanner)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "${GITHUB_ENV}"
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Image tags
@@ -70,7 +73,9 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: ${{ env.LOCAL_TAG }}
-          build-args: SCANNER_VERSION=${{ steps.meta.outputs.version }}
+          build-args: |
+            SCANNER_VERSION=${{ steps.meta.outputs.version }}
+            SCANNER_DOCS_URL=${{ github.server_url }}/${{ github.repository }}/blob/main/docs/USAGE.md
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -130,7 +135,9 @@ jobs:
           provenance: mode=max
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: SCANNER_VERSION=${{ steps.meta.outputs.version }}
+          build-args: |
+            SCANNER_VERSION=${{ steps.meta.outputs.version }}
+            SCANNER_DOCS_URL=${{ github.server_url }}/${{ github.repository }}/blob/main/docs/USAGE.md
           cache-from: type=gha
 
       - name: Published digest
@@ -138,3 +145,40 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: echo "### Published \`${IMAGE}@${DIGEST}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+
+  release:
+    name: Release (move major tag, GitHub Release)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Move major tag (e.g. v1) to this release
+        run: |
+          major="${GITHUB_REF_NAME%%.*}"
+          git tag -f "${major}" "${GITHUB_SHA}"
+          git push -f origin "refs/tags/${major}"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}"
+          {
+            echo "Image: \`${image}:${version}\`"
+            echo
+            echo "Digest: \`${image}@${DIGEST}\`"
+            echo
+            echo "Callers using \`scan.yml@${GITHUB_REF_NAME%%.*}\` and the default image tag pick this release up automatically."
+          } > notes.md
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md --generate-notes

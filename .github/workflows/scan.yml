@@ -1,6 +1,6 @@
 # Reusable static analysis gate.
 #
-# Caller example (.github/workflows/pr-gate.yml):
+# Caller example (.github/workflows/static-analysis.yml):
 #
 #   on:
 #     pull_request:
@@ -10,6 +10,54 @@
 #     pull-requests: write   # reviewdog comments
 #     checks: write          # reviewdog check annotations
 #   jobs:
+#     static-analysis:
+#       uses: machonis7/static-analysis-scanner/.github/workflows/scan.yml@v1
+#
+# Repository settings belong in .scanner.env (read from the target branch). Inputs below override it.
+# Uploading to GitHub Code Scanning (upload-code-scanning: true) additionally needs
+# `security-events: write` and only works on public repositories or with GitHub Code Security.
+name: Unified Static Scan
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Scanner image. `:1` follows the latest 1.x release like `@v1`; pin `1.2.3` or a digest to freeze.
+        type: string
+        default: ghcr.io/machonis7/unified-static-scanner:1
+      scan-scope:
+        description: "lines | files | full (default: lines for pull requests, full otherwise)"
+        type: string
+        default: ""
+      gate-levels:
+        description: "SARIF levels that fail the job, e.g. error,warning; `none` never fails. Empty: .scanner.env or default"
+        type: string
+        default: ""
+      fail-on-duplication:
+        description: Make duplication blocking (overrides .scanner.env when true)
+        type: boolean
+        default: false
+      enable-misra:
+        description: Run the Cppcheck MISRA C:2012 addon, advisory (overrides .scanner.env when true)
+        type: boolean
+        default: false
+      reviewdog-reporter:
+        description: "github-pr-check | github-pr-review | none"
+        type: string
+        default: github-pr-check
+      upload-code-scanning:
+        description: Also upload SARIF to GitHub Code Scanning (public repos or GitHub Code Security only)
+        type: boolean
+        default: false
+      extra-env:
+        description: Extra KEY=VALUE lines passed to the scanner; prefer .scanner.env in the repository
+        type: string
+        default: ""
+      timeout-minutes:
+        type: number
+        default: 30
+
+jobs:
 #     static-analysis:
 #       uses: machonis7/static-analysis-scanner/.github/workflows/scan.yml@v1
 #
@@ -56,6 +104,11 @@ jobs:
   scan:
     name: Unified Static Scanner
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # A new push to the same pull request cancels the outdated scan.
+    concurrency:
+      group: static-analysis-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,17 +122,22 @@ jobs:
           IMAGE: ${{ inputs.image }}
           BASE_REF: ${{ github.base_ref || github.event.repository.default_branch }}
           SCAN_SCOPE: ${{ inputs.scan-scope || (github.event_name == 'pull_request' && 'lines' || 'full') }}
-          GATE_LEVELS: ${{ inputs.gate-levels }}
-          FAIL_ON_DUPLICATION: ${{ inputs.fail-on-duplication }}
-          ENABLE_MISRA: ${{ inputs.enable-misra }}
+          GATE_LEVELS_INPUT: ${{ inputs.gate-levels }}
+          FAIL_ON_DUPLICATION_INPUT: ${{ inputs.fail-on-duplication }}
+          ENABLE_MISRA_INPUT: ${{ inputs.enable-misra }}
           EXTRA_ENV: ${{ inputs.extra-env }}
         run: |
-          printf '%s\n' "${EXTRA_ENV}" | grep -E '^[A-Z_][A-Z0-9_]*=' > "${RUNNER_TEMP}/scanner.env" || true
+          env_file="${RUNNER_TEMP}/scanner.env"
+          printf '%s\n' "${EXTRA_ENV}" | grep -E '^[A-Z_][A-Z0-9_]*=' > "${env_file}" || true
+          # Only explicitly set inputs are passed, so the repository's .scanner.env applies otherwise.
+          [[ -n "${GATE_LEVELS_INPUT}" ]] && echo "GATE_LEVELS=${GATE_LEVELS_INPUT}" >> "${env_file}"
+          [[ "${FAIL_ON_DUPLICATION_INPUT}" == "true" ]] && echo "FAIL_ON_DUPLICATION=true" >> "${env_file}"
+          [[ "${ENABLE_MISRA_INPUT}" == "true" ]] && echo "ENABLE_MISRA=true" >> "${env_file}"
+          echo "Scanner image: ${IMAGE}"
           set +e
           docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            --env-file "${RUNNER_TEMP}/scanner.env" \
-            -e BASE_REF -e SCAN_SCOPE -e GATE_LEVELS -e FAIL_ON_DUPLICATION -e ENABLE_MISRA \
+            --env-file "${env_file}" \
+            -e BASE_REF -e SCAN_SCOPE \
             -e GITHUB_WORKSPACE=/workspace \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -w /workspace \

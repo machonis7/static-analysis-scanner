@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Unified static scanner entrypoint.
 #
-# Configuration (environment variables):
-#   BASE_REF              Target branch of the pull request (default: $GITHUB_BASE_REF or main)
+# Configuration precedence: environment variables > repository config file (.scanner.env) > defaults.
+# In pull-request mode the config file is read from the target branch, so a PR cannot weaken its own gate.
+#
+# Configuration (environment variables or KEY=VALUE lines in .scanner.env):
+#   BASE_REF              Target branch of the pull request (default: $GITHUB_BASE_REF or main; env only)
 #   SCAN_SCOPE            lines | files | full (default: lines)
 #                           lines - report only findings touching lines added/changed in the PR
 #                           files - report findings anywhere in files changed in the PR
 #                           full  - scan and report the whole repository (baseline / nightly)
-#   GATE_LEVELS           SARIF levels that fail the gate (default: error,warning; empty = never fail)
+#   GATE_LEVELS           SARIF levels that fail the gate (default: error,warning; "none" or empty = never fail)
 #   ADVISORY_TOOLS        Reports that never fail the gate (default: jscpd,vulture,cppcheck-misra)
 #   FAIL_ON_DUPLICATION   true makes jscpd blocking (default: false)
 #   ENABLE_MISRA          true runs the Cppcheck MISRA C:2012 addon on .c files (default: false)
@@ -50,8 +53,62 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="*"
 JOBS="$(nproc)"
 RULES_DIR="${SCANNER_RULES_DIR:-/opt/scanner/rules}"
 
+# ---------------------------------------------------------------------------
+# Diff base and repository configuration
+# ---------------------------------------------------------------------------
+BASE_BRANCH="${BASE_REF:-${GITHUB_BASE_REF:-main}}"
+DIFF_BASE=""
+for candidate in "origin/${BASE_BRANCH}" "${BASE_BRANCH}"; do
+  if git rev-parse --verify --quiet "${candidate}" >/dev/null; then
+    DIFF_BASE="${candidate}"
+    break
+  fi
+done
+
+CONFIG_FILE="${SCANNER_CONFIG_FILE:-.scanner.env}"
+CONFIG_KEYS=" GATE_LEVELS ADVISORY_TOOLS FAIL_ON_DUPLICATION ENABLE_MISRA COMPILE_COMMANDS_DIR EXCLUDE_DIRS
+  ADVISORY_PATHS CLANG_TIDY_CHECKS CLANG_TIDY_WERROR RUFF_SELECT RUFF_ADVISORY_RULES CPPCHECK_ADVISORY_RULES
+  VULTURE_MIN_CONFIDENCE OPENGREP_INTERFILE_DEPTH SHELLCHECK_SEVERITY "
+CONFIG_SOURCE="defaults"
+load_config() {
+  local content="" line key value
+  if [[ "${SCAN_SCOPE:-lines}" != "full" && -n "${DIFF_BASE}" ]]; then
+    # Pull request: trust only the configuration already merged into the target branch.
+    if content="$(git show "${DIFF_BASE}:${CONFIG_FILE}" 2>/dev/null)"; then
+      CONFIG_SOURCE="${DIFF_BASE}:${CONFIG_FILE}"
+    fi
+    if ! git diff --quiet "${DIFF_BASE}...HEAD" -- "${CONFIG_FILE}" 2>/dev/null; then
+      echo "::notice::${CONFIG_FILE} is changed in this pull request; the change takes effect after merge."
+    fi
+  elif [[ -f "${CONFIG_FILE}" ]]; then
+    content="$(cat "${CONFIG_FILE}")"
+    CONFIG_SOURCE="${CONFIG_FILE}"
+  fi
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ ! "${line}" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]]; then
+      echo "::warning::${CONFIG_FILE}: ignoring malformed line: ${line}"
+      continue
+    fi
+    key="${BASH_REMATCH[1]}"
+    value="${BASH_REMATCH[2]}"
+    if [[ "${CONFIG_KEYS}" != *" ${key} "* && "${CONFIG_KEYS}" != *$'\n'"  ${key} "* ]]; then
+      echo "::warning::${CONFIG_FILE}: unknown setting ${key} ignored"
+      continue
+    fi
+    if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    # Explicit environment variables (workflow inputs, docker -e) take precedence.
+    printenv "${key}" >/dev/null || export "${key}=${value}"
+  done <<< "${content}"
+}
+load_config
+
 SCAN_SCOPE="${SCAN_SCOPE:-lines}"
 GATE_LEVELS="${GATE_LEVELS-error,warning}"
+[[ "${GATE_LEVELS}" == "none" ]] && GATE_LEVELS=""
 ADVISORY_TOOLS="${ADVISORY_TOOLS:-jscpd,vulture,cppcheck-misra}"
 FAIL_ON_DUPLICATION="${FAIL_ON_DUPLICATION:-false}"
 ENABLE_MISRA="${ENABLE_MISRA:-false}"
@@ -84,16 +141,8 @@ is_excluded() {
 }
 
 # ---------------------------------------------------------------------------
-# Resolve diff base and target files
+# Target files
 # ---------------------------------------------------------------------------
-BASE_BRANCH="${BASE_REF:-${GITHUB_BASE_REF:-main}}"
-DIFF_BASE=""
-for candidate in "origin/${BASE_BRANCH}" "${BASE_BRANCH}"; do
-  if git rev-parse --verify --quiet "${candidate}" >/dev/null; then
-    DIFF_BASE="${candidate}"
-    break
-  fi
-done
 if [[ "${SCAN_SCOPE}" != "full" ]] && { [[ -z "${DIFF_BASE}" ]] || ! git merge-base "${DIFF_BASE}" HEAD >/dev/null 2>&1; }; then
   echo "::warning::Base ref '${BASE_BRANCH}' not available (checkout needs fetch-depth: 0); falling back to a full scan."
   SCAN_SCOPE="full"
@@ -105,6 +154,8 @@ else
   mapfile -t TARGETS < <(git diff --name-only --diff-filter=ACMR "${DIFF_BASE}...HEAD")
 fi
 
+log "Unified static scanner ${SCANNER_VERSION:-dev}"
+log "Configuration: ${CONFIG_SOURCE}"
 log "Workspace: ${WORKSPACE}"
 log "Scope: ${SCAN_SCOPE}${DIFF_BASE:+ (diff base ${DIFF_BASE})}, ${#TARGETS[@]} target file(s)"
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
@@ -346,6 +397,11 @@ fi
 to_sarif.py gate --report-dir "${REPORT_DIR}" --levels "${GATE_LEVELS}" --advisory "${ADVISORY_TOOLS}" \
   --scope "${SCAN_SCOPE}" --summary "${REPORT_DIR}/summary.md"
 GATE_RC=$?
+{
+  echo
+  echo "<sub>Unified static scanner \`${SCANNER_VERSION:-dev}\` · configuration: \`${CONFIG_SOURCE}\` ·"
+  echo "[how to read and suppress findings](${SCANNER_DOCS_URL:-docs/USAGE.md}#suppressing-findings)</sub>"
+} >> "${REPORT_DIR}/summary.md"
 
 chmod -R a+rwX "${REPORT_DIR}" 2>/dev/null || true
 exit "${GATE_RC}"
