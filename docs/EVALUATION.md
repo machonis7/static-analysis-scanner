@@ -1,6 +1,6 @@
 # Static Code Analysis for C/C++, Python and Bash — Tool Evaluation & Recommendation
 
-*Status: POC complete · Scanner release: `v1.1.1` (`ghcr.io/machonis7/unified-static-scanner:1.1.1`) · December 2026*
+*Status: POC complete · Scanner release: `v1.2.0` (`ghcr.io/machonis7/unified-static-scanner:1.2.0`) · December 2026*
 
 ## 1. Recommendation (TL;DR)
 
@@ -127,7 +127,7 @@ Interpretation:
 ## 7. Operations
 
 * Image: 324 MB compressed (403 MB before hardening), base pinned by digest, every tool version pinned and every
-  download checksum-verified, semver tags (`1.1.1`, `1.1`, `1`); reusable workflow `@v1`.
+  download checksum-verified, semver tags (`1.2.0`, `1.2`, `1`); reusable workflow `@v1`.
 * Supply chain: analysis runs as the workspace owner (never root), Trivy scan in every build (0 fixable HIGH/CRITICAL at release; publishing blocked on
   fixable CRITICAL), SBOM + provenance attestations, end-to-end test before publishing, actions pinned by SHA,
   Dependabot. Gitleaks is rebuilt from source because the upstream binary embeds vulnerable Go modules.
@@ -136,6 +136,10 @@ Interpretation:
 * Repository-level configuration is respected (`.clang-tidy`, Ruff config, `.gitleaks.toml`, `.opengrep/`, inline
   suppressions). For real C/C++ projects provide `compile_commands.json` from the project build
   (`COMPILE_COMMANDS_DIR`).
+* Per-repository settings live in `.scanner.env`, read from the target branch so a pull request cannot weaken its
+  own gate (SonarQube keeps quality gates on the server for the same reason); CODEOWNERS protects analyser
+  configuration. Onboarding, suppressions and configuration: [USAGE.md](USAGE.md); updates and releases:
+  [MAINTENANCE.md](MAINTENANCE.md).
 * Branch protection: rulesets must require the check `static-analysis / Unified Static Scanner`. Note that rulesets
   are not enforced on private repositories of free personal accounts; organisation plans (Team/Enterprise) enforce them.
 

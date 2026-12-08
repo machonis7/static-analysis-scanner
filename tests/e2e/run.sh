@@ -89,6 +89,43 @@ echo "Scenario 4: extension points (pip, npm) are available"
 check "pip available" docker run --rm --entrypoint /opt/scanner-venv/bin/pip "${IMAGE}" --version
 check "npm available" docker run --rm --entrypoint /opt/node/bin/npm "${IMAGE}" --version
 
+echo "Scenario 5: a pull request cannot weaken its own gate via .scanner.env"
+git -C "${WORK}/repo" checkout -q feature
+git -C "${WORK}/repo" checkout -q -b weaken
+rm -rf "${WORK}/repo/sarif-reports"
+echo "GATE_LEVELS=none" > "${WORK}/repo/.scanner.env"
+git_commit "try to disable the gate"
+USER_ARGS=(--user "$(id -u):$(id -g)")
+set +e; run_scanner; rc=$?; set -e
+check "gate still fails (exit 1)" test "${rc}" -eq 1
+check "change announced as effective after merge" grep -q "takes effect after merge" "${WORK}/scan.log"
+
+echo "Scenario 6: .scanner.env from the target branch is applied"
+git -C "${WORK}/repo" checkout -q main
+rm -rf "${WORK}/repo/sarif-reports"
+printf '# Repository settings\nGATE_LEVELS="none"\n' > "${WORK}/repo/.scanner.env"
+git_commit "report-only mode"
+git -C "${WORK}/repo" update-ref refs/remotes/origin/main HEAD
+git -C "${WORK}/repo" checkout -q feature
+git -C "${WORK}/repo" -c user.name=e2e -c user.email=e2e@example.com rebase -q main
+set +e; run_scanner; rc=$?; set -e
+check "gate passes in report-only mode (exit 0)" test "${rc}" -eq 0
+check "findings still reported" has_rule clang-tidy clang-analyzer-core.NullDereference src/main.cpp
+check "config source shown" grep -q "Configuration: origin/main:.scanner.env" "${WORK}/scan.log"
+
+echo "Scenario 7: compile_commands.json from the project's own configure step (docs/USAGE.md)"
+git -C "${WORK}/repo" checkout -q -B real-build feature
+rm -rf "${WORK}/repo/sarif-reports" "${WORK}/repo/.scanner.env"
+cmake -S "${WORK}/repo" -B "${WORK}/repo/build" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > "${WORK}/cmake.log" 2>&1
+set +e
+docker run --rm -v "${WORK}/repo:${WORK}/repo" -w "${WORK}/repo" -e GITHUB_WORKSPACE="${WORK}/repo" \
+  -e BASE_REF=main -e GATE_LEVELS=error,warning -e COMPILE_COMMANDS_DIR=build "${IMAGE}" > "${WORK}/scan.log" 2>&1
+rc=$?
+set -e
+check "gate fails (exit 1)" test "${rc}" -eq 1
+check "project compile_commands.json used" grep -q "compile_commands.json: build" "${WORK}/scan.log"
+check "clang-tidy finding with project database" has_rule clang-tidy clang-analyzer-core.NullDereference src/main.cpp
+
 if [[ ${FAILURES} -ne 0 ]]; then
   echo "${FAILURES} check(s) failed. Scanner output:"
   cat "${WORK}/scan.log"

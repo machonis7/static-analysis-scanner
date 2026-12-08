@@ -1,0 +1,134 @@
+# Maintaining the scanner
+
+For the team that owns the scanner. Using it in a repository: [USAGE.md](USAGE.md).
+
+- [Repository layout](#repository-layout)
+- [How a scan works](#how-a-scan-works)
+- [Updating tools](#updating-tools)
+- [Changing rules and policy](#changing-rules-and-policy)
+- [Releasing](#releasing)
+- [Build pipeline](#build-pipeline)
+- [Moving to another GitHub organisation](#moving-to-another-github-organisation)
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| [`.scanner/Dockerfile`](../.scanner/Dockerfile) | The image: every tool version (`ARG …_VERSION`) and download checksum (`ARG …_SHA256`) |
+| [`.scanner/entrypoint.sh`](../.scanner/entrypoint.sh) | Orchestration: target files, running the tools, defaults of every setting |
+| [`.scanner/to_sarif.py`](../.scanner/to_sarif.py) | SARIF conversion, normalisation, new-code filter, severity policy, gate and summary |
+| [`.scanner/rules/`](../.scanner/rules) | Custom Opengrep taint rules (Python, C/C++) |
+| [`.scanner/registry-rules.txt`](../.scanner/registry-rules.txt) | Selected rules from opengrep-rules (pinned commit) |
+| [`.scanner/gitleaks.toml`](../.scanner/gitleaks.toml) | Gitleaks defaults + extra secret rules |
+| [`.github/workflows/scan.yml`](../.github/workflows/scan.yml) | Reusable workflow used by repositories (`@v1`) |
+| [`.github/workflows/build-scanner.yml`](../.github/workflows/build-scanner.yml) | Test → build → e2e → Trivy → publish → release |
+| [`.github/workflows/benchmark.yml`](../.github/workflows/benchmark.yml) | Full report-only scans for false-positive measurement |
+| [`scripts/bump-tool.py`](../scripts/bump-tool.py) | Check and bump tool versions with checksums |
+| [`tests/`](../tests) | Unit tests of `to_sarif.py`; [`tests/e2e/run.sh`](../tests/e2e/run.sh) end-to-end test of the image |
+| [`templates/`](../templates) | Files repositories copy when onboarding |
+
+## How a scan works
+
+```mermaid
+flowchart LR
+  A[git diff base...HEAD] --> B{changed files}
+  B -->|.c .cpp .h| C[clang-tidy + Cppcheck]
+  B -->|.py| D[Ruff + Bandit]
+  B -->|.sh| E[ShellCheck]
+  R[whole repository] --> F[Opengrep taint]
+  R --> G[jscpd duplication]
+  R --> H[Vulture dead code]
+  K[PR commits] --> I[Gitleaks]
+  C & D & E & F & G & H & I --> N[normalize: paths, levels, dedupe]
+  N --> Q[filter: findings on changed lines]
+  Q --> S[gate + summary.md]
+  S --> T[reviewdog annotations / SARIF artifacts]
+```
+
+Severity policy lives in two places: defaults of the `*_ADVISORY_*` settings and `CLANG_TIDY_WERROR` in
+`entrypoint.sh`, and the `normalize` options passed to `to_sarif.py` at the end of `entrypoint.sh`.
+
+## Updating tools
+
+```bash
+GITHUB_TOKEN=$(gh auth token) scripts/bump-tool.py --check   # pinned vs. latest
+scripts/bump-tool.py opengrep                                # latest release, checksum recomputed
+scripts/bump-tool.py node 22.24.0                            # explicit version
+```
+
+Then open a pull request. CI builds the image, runs the end-to-end test and Trivy. For analysers
+(clang-tidy, Cppcheck, Ruff, Bandit, Opengrep, ShellCheck, Gitleaks) also run the
+[benchmark](../.github/workflows/benchmark.yml) on the reference set and one internal repository, and compare the
+number of blocking findings with the previous release before releasing: new versions add checks.
+
+Special cases:
+
+- **Base image**: Dependabot proposes digest updates of `ubuntu:24.04` weekly; merge them after CI is green.
+  Moving to a new Ubuntu release also changes LLVM (`LLVM_VERSION`, `libstdc++-*-dev`) and must be treated as a
+  minor release with a benchmark run.
+- **Gitleaks** is rebuilt from source. After bumping it, check whether `GITLEAKS_MODULE_UPGRADES` is still needed
+  (remove modules the release already contains; Trivy in CI shows what is left).
+- **Actions** are pinned by commit SHA; Dependabot updates them weekly.
+- **Trivy blocks publishing** on fixable CRITICAL vulnerabilities. Usual fix: bump the affected tool; if upstream has
+  no fix yet, rebuild it (as for Gitleaks) or wait.
+
+## Changing rules and policy
+
+- **Taint rules**: edit `.scanner/rules/*.yaml` (Opengrep/Semgrep syntax). Validate locally with
+  `opengrep scan --validate --config .scanner/rules`, add a positive and a negative example to the e2e fixtures when
+  the rule matters, and run the benchmark to check for new false positives.
+- **Community rules**: add paths to `registry-rules.txt`; update the pinned commit with `scripts/bump-tool.py opengrep-rules`.
+- **Blocking vs. advisory**: change the defaults in `entrypoint.sh` (`RUFF_ADVISORY_RULES`,
+  `CPPCHECK_ADVISORY_RULES`, `CLANG_TIDY_WERROR`, `ADVISORY_PATHS`, `SHELLCHECK_SEVERITY`). Repositories can override
+  them in `.scanner.env`.
+- Every behaviour change: unit test in `tests/test_to_sarif.py` or a check in `tests/e2e/run.sh`, and a note in the
+  release.
+
+## Releasing
+
+```bash
+git tag v1.3.0 && git push origin v1.3.0
+```
+
+CI then builds, tests and publishes `ghcr.io/<owner>/unified-static-scanner:1.3.0`, `:1.3`, `:1`, moves the `v1`
+tag of this repository to the release and creates a GitHub Release with the image digest.
+
+Repositories use `scan.yml@v1` with the `:1` image and pick the release up on their next run. To freeze a
+repository, pin both: `scan.yml@v1.3.0` and `image: ghcr.io/<owner>/unified-static-scanner:1.3.0` (or a digest).
+
+Versioning: patch = fixes and tool patch updates; minor = new checks, new tool versions, policy changes (may add
+findings); major = breaking changes to workflow inputs, settings or outputs (new `v2` tag, repositories opt in).
+
+Rollback: re-tag the previous release commit as a new patch version (`git tag v1.3.1 <old-commit>`), or let
+repositories pin the previous image temporarily.
+
+## Build pipeline
+
+`build-scanner.yml` on every pull request and on `main`:
+
+1. Unit tests (`python3 -m unittest discover -s tests`) and ShellCheck of the scripts.
+2. Image build (amd64, GitHub Actions cache).
+3. End-to-end test: throw-away repository with legacy debt and a pull request; checks detections per tool,
+   new-code filter, `.scanner.env` handling, privilege drop and the project-`compile_commands.json` mode.
+4. Trivy: table in the job summary, SARIF in the Security tab, fixable CRITICAL blocks publishing.
+5. On `main`/tags: push with SBOM and provenance attestations; on tags: release job.
+
+Local checks before a pull request:
+
+```bash
+python3 -m unittest discover -s tests -v
+shellcheck .scanner/entrypoint.sh tests/e2e/run.sh
+docker build -f .scanner/Dockerfile -t scanner:dev . && tests/e2e/run.sh scanner:dev
+```
+
+## Moving to another GitHub organisation
+
+1. Transfer or fork the repository; the build derives the image name from the owner
+   (`ghcr.io/<owner>/unified-static-scanner`) and the docs link in the summary from the repository.
+2. Replace `machonis7` in [`scan.yml`](../.github/workflows/scan.yml) (default `image`), the [templates](../templates)
+   and the docs: `grep -rn machonis7 .github templates docs README.md`.
+3. Release (`git tag v1.x.y`), then set the GHCR package visibility (*Packages → unified-static-scanner →
+   Package settings*): **Internal**/**Private** with *Manage Actions access* granting the consuming repositories,
+   or Public.
+4. Repositories reference `<org>/static-analysis-scanner/.github/workflows/scan.yml@v1`. For a private scanner
+   repository enable *Settings → Actions → General → Access* for the organisation.

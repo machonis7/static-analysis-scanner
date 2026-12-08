@@ -111,6 +111,7 @@ RUN { grep -rlE '^\s*mode:\s*taint' python --include='*.yaml' | grep -vE '\.test
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG SCANNER_VERSION=dev
+ARG SCANNER_DOCS_URL=https://github.com/machonis7/static-analysis-scanner/blob/main/docs/USAGE.md
 ARG LLVM_VERSION=18
 ARG RUFF_VERSION=0.17.6
 ARG BANDIT_VERSION=1.9.4
@@ -124,6 +125,7 @@ LABEL org.opencontainers.image.title="unified-static-scanner" \
 
 ENV DEBIAN_FRONTEND=noninteractive \
     SCANNER_VERSION=${SCANNER_VERSION} \
+    SCANNER_DOCS_URL=${SCANNER_DOCS_URL} \
     PATH="/opt/scanner-venv/bin:/opt/jscpd/bin:/opt/node/bin:/usr/local/bin:${PATH}" \
     CC=clang \
     CXX=clang++ \
