@@ -685,7 +685,8 @@ def absolutize_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
             flag = next((f for f in PATH_FLAGS if arg.startswith(f) and len(arg) > len(f)), None)
             fixed.append(flag + absolute(arg[len(flag):]) if flag else arg)
     source = absolute(entry["file"])
-    fixed = [source if arg == entry["file"] else arg for arg in fixed]
+    # The source argument may be spelled differently from "file" (bear: absolute file, relative argument).
+    fixed = [source if not arg.startswith("-") and absolute(arg) == source else arg for arg in fixed]
     return {"directory": str(directory), "file": source, "arguments": fixed}
 
 

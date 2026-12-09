@@ -145,6 +145,12 @@ class CompileDbTest(unittest.TestCase):
         self.assertEqual(out["arguments"], ["gcc", "-DHAVE_CONFIG_H", "-I/ws/src", "-I", "/ws/include",
                                             "-isystem/opt/sdk", "-c", "-o", "usrstore.o", "/ws/src/usrstore.c"])
 
+    def test_bear_style_absolute_file_relative_argument(self):
+        entry = {"directory": "/ws/src", "file": "/ws/src/tool.c",
+                 "arguments": ["/usr/bin/gcc", "-I.", "-c", "-o", "tool.o", "tool.c"]}
+        out = to_sarif.absolutize_entry(entry)
+        self.assertEqual(out["arguments"], ["/usr/bin/gcc", "-I/ws/src", "-c", "-o", "tool.o", "/ws/src/tool.c"])
+
     def test_command_string_is_supported(self):
         out = to_sarif.absolutize_entry({"directory": "/ws/b", "file": "../a.c", "command": "cc -I.. -c ../a.c"})
         self.assertEqual(out["arguments"], ["cc", "-I/ws", "-c", "/ws/a.c"])

@@ -147,7 +147,7 @@ echo "Scenario 8: make/autotools layout (relative paths, compile directory src/)
 git -C "${WORK}/repo" checkout -q -B make-build feature
 rm -rf "${WORK}/repo/sarif-reports" "${WORK}/repo/build"
 cat > "${WORK}/repo/compile_commands.json" <<JSON
-[{"directory": "${WORK}/repo/src", "file": "main.cpp", "arguments": ["c++", "-I.", "-std=c++17", "-c", "-o", "main.o", "main.cpp"]},
+[{"directory": "${WORK}/repo/src", "file": "${WORK}/repo/src/main.cpp", "arguments": ["c++", "-I.", "-std=c++17", "-c", "-o", "main.o", "main.cpp"]},
  {"directory": "${WORK}/repo/src", "file": "legacy.cpp", "arguments": ["c++", "-I.", "-std=c++17", "-c", "-o", "legacy.o", "legacy.cpp"]}]
 JSON
 # Untracked, generated shell script as produced by autotools (must never be reported).
