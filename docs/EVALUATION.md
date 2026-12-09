@@ -72,19 +72,19 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 
 ## 5. Demonstration (requirement → pull request → result)
 
-| Requirement | Pull request | Detected by | Gate |
+| Requirement | Pull request | Detected by (blocking = error) | Gate (v1.3.0) |
 |---|---|---|---|
-| Memory safety | [poc-codeql-cpp#12](https://github.com/machonis7/poc-codeql-cpp/pull/12) | UAF, double free, stack/heap overflow, null deref, memory + resource leak (clang-tidy 5, Cppcheck 7) | ❌ blocked |
-| UB / runtime errors | [poc-codeql-cpp#13](https://github.com/machonis7/poc-codeql-cpp/pull/13) | uninitialized read, signed overflow, div/0, oversized shift, OOB index (clang-tidy 4, Cppcheck 5) | ❌ blocked |
-| Taint (C++) | [poc-codeql-cpp#14](https://github.com/machonis7/poc-codeql-cpp/pull/14) | argv/getenv in `main.cpp` → `system`, `printf`, `strcpy` in `report.cpp` (Opengrep 3, cross-file) | ❌ blocked |
-| CERT / MISRA / quality | [poc-codeql-cpp#15](https://github.com/machonis7/poc-codeql-cpp/pull/15) | CERT FLP30-C (blocking); MISRA 6, complexity, clone, dead store, unused code (advisory) | ❌ blocked |
-| Shell correctness | [poc-codeql-cpp#16](https://github.com/machonis7/poc-codeql-cpp/pull/16) | SC2115 `rm -rf "$DIR"/*`, SC2045, SC2164, SC2086, `curl \| bash` | ❌ blocked |
+| Memory safety | [poc-codeql-cpp#12](https://github.com/machonis7/poc-codeql-cpp/pull/12) | UAF, double free, stack/heap overflow, null deref, memory + resource leak (clang-tidy 5, Cppcheck 7) | ❌ blocked (12) |
+| UB / runtime errors | [poc-codeql-cpp#13](https://github.com/machonis7/poc-codeql-cpp/pull/13) | uninitialized read, signed overflow, div/0, oversized shift, OOB index (clang-tidy 4, Cppcheck 5) | ❌ blocked (9) |
+| Taint (C++) | [poc-codeql-cpp#14](https://github.com/machonis7/poc-codeql-cpp/pull/14) | argv/getenv in `main.cpp` → `system`, `printf`, `strcpy` in `report.cpp` (Opengrep 3 cross-file + clang-tidy CERT ENV33-C) | ❌ blocked (4) |
+| CERT / MISRA / quality | [poc-codeql-cpp#15](https://github.com/machonis7/poc-codeql-cpp/pull/15) | CERT FLP30-C (blocking); MISRA 6, complexity, clone, dead store, unused code (warning/note) | ❌ blocked (2) |
+| Shell correctness | [poc-codeql-cpp#16](https://github.com/machonis7/poc-codeql-cpp/pull/16) | SC2115 `rm -rf "$DIR"/*`, SC2045, SC2164, `curl \| bash` (blocking); SC2086 (note) | ❌ blocked (4) |
 | New code only (C++) | [poc-codeql-cpp#17](https://github.com/machonis7/poc-codeql-cpp/pull/17) | legacy leak + null deref present in the file, not reported | ✅ passed |
-| Taint (Python) | [poc-codeql-python#10](https://github.com/machonis7/poc-codeql-python/pull/10) | Flask request → shell command, SQL, `pickle.loads`, `open()` across 3 modules (Opengrep 4, Bandit 3) | ❌ blocked |
-| Hardcoded secrets | [poc-codeql-python#11](https://github.com/machonis7/poc-codeql-python/pull/11) | password literal with special characters, API key (Gitleaks 2) | ❌ blocked |
-| PEP 8 / quality | [poc-codeql-python#12](https://github.com/machonis7/poc-codeql-python/pull/12) | F821, B006, F841 (blocking); naming, line length, C901, clone, dead code (advisory) | ❌ blocked |
+| Taint (Python) | [poc-codeql-python#10](https://github.com/machonis7/poc-codeql-python/pull/10) | Flask request → shell command, SQL, `pickle.loads`, `open()` across 3 modules (blocking: Opengrep 3 + Bandit B602; path traversal and Bandit medium = warning) | ❌ blocked (4) |
+| Hardcoded secrets | [poc-codeql-python#11](https://github.com/machonis7/poc-codeql-python/pull/11) | password literal with special characters, API key (Gitleaks 2, always error) | ❌ blocked (2) |
+| PEP 8 / quality | [poc-codeql-python#12](https://github.com/machonis7/poc-codeql-python/pull/12) | F821, B006 (blocking); F841 (warning); naming, line length, C901, clone, dead code (note) | ❌ blocked (2) |
 | New code only (Python) | [poc-codeql-python#13](https://github.com/machonis7/poc-codeql-python/pull/13) | legacy shell injection + pickle present in the file, not reported | ✅ passed |
-| Private repo, no GHAS | `machonis7/poc-private-sarif-test#1` *(private repository — screenshots on request)* | reviewdog annotations + job summary work; `upload-sarif` fails without license | ❌ blocked (as expected) |
+| Private repo, no GHAS | `machonis7/poc-private-sarif-test#1` *(private repository — screenshots on request)* | reviewdog annotations + job summary work; `upload-sarif` fails without license | ❌ blocked (5, as expected) |
 
 ## 6. False-positive measurement
 
