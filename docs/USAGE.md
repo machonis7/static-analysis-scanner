@@ -24,7 +24,7 @@ For developers and repository owners. Maintaining the scanner itself: [MAINTENAN
    `.github/CODEOWNERS`.
 5. Make the check required: *Settings → Rules → Rulesets → New branch ruleset* targeting the default branch,
    *Require status checks to pass* → `static-analysis / Unified Static Scanner`.
-   (Rulesets are enforced on organisation repositories and on public repositories.)
+   (Rulesets are enforced on organization repositories and on public repositories.)
 
 Only code changed by a pull request is judged, so existing technical debt never blocks unrelated work.
 
@@ -48,7 +48,7 @@ pull request (for data-flow findings: any step of the flow; for clones: either c
 
 | Blocking | Advisory (shown, never blocks) |
 |---|---|
-| Memory safety and undefined behaviour (clang-analyzer, Cppcheck errors/warnings) | Style, naming, PEP 8, modernisation |
+| Memory safety and undefined behavior (clang-analyzer, Cppcheck errors/warnings) | Style, naming, PEP 8, modernization |
 | Taint findings (Opengrep), security patterns (Bandit, clang-tidy CERT/bugprone) | Complexity (Ruff C901, cognitive complexity) |
 | Hardcoded secrets (Gitleaks) — also in tests | Duplicated code (jscpd), dead code (Vulture), MISRA |
 | Shell correctness (ShellCheck `warning`/`error`) | ShellCheck `info`/`style` (e.g. SC2086 quoting) |

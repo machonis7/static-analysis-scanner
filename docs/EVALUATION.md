@@ -18,20 +18,20 @@ pinned container image and a reusable GitHub Actions workflow (also runnable in 
 | PR annotations | **reviewdog** (works on private repos with the default `GITHUB_TOKEN`) |
 
 Do **not** use: SonarQube Community Build (no C/C++ analyzer, no PR/branch analysis), CodeQL / GitHub Code Scanning
-on private repos (requires a paid GitHub Code Security licence — verified), Semgrep CE as-is (registry rules licence
+on private repos (requires a paid GitHub Code Security license — verified), Semgrep CE as-is (registry rules license
 restrictions, no cross-file taint), Pysa (archived).
 
 Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA C++ / CERT compliance reporting
-(Cppcheck Premium or similar), Python type-level runtime errors (add mypy/pyright in a v1.1), a central dashboard
+(Cppcheck Premium or similar), Python type-level runtime errors (add mypy/pyright in v1.3), a central dashboard
 (optional DefectDojo, free, ingests SARIF).
 
 ## 2. Candidate comparison
 
-| Tool | Licence (commercial / private repos) | Languages | Scan types (from the task) | CI / SARIF | Maintenance (Dec 2026) | Verdict |
+| Tool | License (commercial / private repos) | Languages | Scan types (from the task) | CI / SARIF | Maintenance (Dec 2026) | Verdict |
 |---|---|---|---|---|---|---|
 | **Semgrep CE** | Engine LGPL-2.1 ✅; registry rules under *Semgrep Rules License v1.0* (internal use only, no resale) ⚠️ | C, C++, Python, Bash (+30) | Taint (intra-file only in CE; cross-file is paid Pro), security patterns | CLI, GH Actions, Jenkins; native SARIF | v1.188.0 (2026-12-02), 18k★, very active | Replaced by Opengrep |
 | **Opengrep** | LGPL-2.1 ✅; community rules fork LGPL-2.1 + Commons Clause (internal use OK, no resale) | C, C++, Python, Bash (+30) | **Cross-file taint** (Python, C++), cross-function taint (C), security patterns | CLI; native SARIF with data-flow traces | v2.1.0 (2026-11-25), 3.5k★, consortium-backed (Aikido, Endor Labs, Orca…) | ✅ **Selected** (taint) |
-| **Cppcheck** (OSS) | GPL-3.0 ✅ (tool licence does not affect analysed code) | C, C++ | Memory safety, UB (uninit, overflow, div/0, shifts, OOB), leaks, style, **MISRA C:2012 addon (~130 checks)** | CLI; native SARIF (≥2.16) | 2.22.0 (2026-09-19), 6.8k★, active | ✅ Selected |
+| **Cppcheck** (OSS) | GPL-3.0 ✅ (tool license does not affect analyzed code) | C, C++ | Memory safety, UB (uninit, overflow, div/0, shifts, OOB), leaks, style, **MISRA C:2012 addon (~130 checks)** | CLI; native SARIF (≥2.16) | 2.22.0 (2026-09-19), 6.8k★, active | ✅ Selected |
 | **clang-tidy / Clang SA** | Apache-2.0 w/ LLVM exception ✅ | C, C++ | Path-sensitive memory/UB analysis, `cert-*`, `bugprone-*`, cognitive complexity, dead code | CLI; text → SARIF via our converter | LLVM 18 (Ubuntu 24.04), LLVM ships every ~6 months | ✅ Selected |
 | **Bandit** | Apache-2.0 ✅ | Python | Security patterns (no taint) | CLI; native SARIF | 1.9.4 (2026-02), 8.4k★, active | ✅ Selected |
 | **Ruff** | MIT ✅ | Python | PEP 8, pyflakes bugs, Bugbear, complexity, naming | CLI; native SARIF | 0.17.6 (2026-11), 52k★, very active | ✅ Selected (added) |
@@ -40,7 +40,7 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 | **Gitleaks** | MIT ✅ | any | Hardcoded secrets (commit range or working tree) | CLI; native SARIF | v8.30.1 (2026-03), 31.6k★ | ✅ Selected (added) |
 | **jscpd** | MIT ✅ | any (C, C++, Python, Bash) | Duplicated code | CLI; native SARIF | v5.4.3 (2026-11), 6.7k★ (we pin 4.3.0) | ✅ Selected, advisory (added) |
 | **SonarQube Community Build + sonar-cxx** | LGPL-3.0 ✅ | Python, Bash (via plugins); C/C++ **only via sonar-cxx** (imports clang-tidy/Cppcheck reports) | Dashboard, smells, duplication | Needs a server + DB; **no PR/branch analysis in Community** → no PR gate | sonar-cxx 2.3.1 (2026-10), 1.1k★ | ❌ Not selected (ops cost, no PR gate, no native C/C++) |
-| CodeQL / GitHub Code Scanning | Free only for public repos; private repos need GitHub Code Security (per committer) | C/C++, Python | Best-in-class taint | Native | Active | ❌ Licence — **verified**: SARIF upload fails on a private repo (`Code scanning is not enabled`) |
+| CodeQL / GitHub Code Scanning | Free only for public repos; private repos need GitHub Code Security (per committer) | C/C++, Python | Best-in-class taint | Native | Active | ❌ License — **verified**: SARIF upload fails on a private repo (`Code scanning is not enabled`) |
 | Pysa (pyre-check) | MIT | Python | Interprocedural taint | CLI | **Archived** | ❌ |
 
 ## 3. Coverage of the required scan types
@@ -50,7 +50,7 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 | Requirement | C / C++ | Python | Bash |
 |---|---|---|---|
 | Memory safety (overflow, UAF, null deref, memory/resource leaks) | ✅ clang-analyzer + Cppcheck (+ Opengrep UAF/double-free) — Blocking | n/a | n/a |
-| Undefined behaviour / runtime errors (uninit, integer overflow, div/0) | ✅ clang-analyzer + Cppcheck — Blocking | ⚠️ undefined names, Bugbear bug patterns (Ruff) — Blocking; no type checking (add mypy/pyright) | ✅ ShellCheck (unset vars, failing `cd`) — Blocking |
+| Undefined behavior / runtime errors (uninit, integer overflow, div/0) | ✅ clang-analyzer + Cppcheck — Blocking | ⚠️ undefined names, Bugbear bug patterns (Ruff) — Blocking; no type checking (add mypy/pyright) | ✅ ShellCheck (unset vars, failing `cd`) — Blocking |
 | Taint / data-flow (untrusted input → dangerous call) | ✅ C++ cross-file, ⚠️ C cross-function within a file (Opengrep, custom rules) — Blocking | ✅ cross-file (Opengrep: 4 custom + 58 community taint rules) — Blocking | ⚠️ `curl \| bash`, `eval` of downloaded code (Opengrep) |
 | Coding standards | ⚠️ CERT C/C++ subset (clang-tidy `cert-*`), ⚠️ MISRA C:2012 subset via Cppcheck addon (advisory; MISRA C++ not available for free) | ✅ PEP 8 (Ruff `E/W/N`) — Advisory | ✅ ShellCheck style — Advisory |
 | Code quality (dead code, duplication, smells, complexity) | ✅ jscpd, cognitive complexity, `misc-unused-*`, dead stores, Cppcheck style — Advisory | ✅ jscpd, Vulture, Ruff `C901/SIM/B` — Advisory | ✅ jscpd; ❌ complexity |
@@ -59,14 +59,14 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 
 ## 4. How the gate behaves (SonarQube "clean as you code" equivalent)
 
-* Only files changed in the PR are analysed by per-file tools; Opengrep, jscpd and Vulture run repository-wide
+* Only files changed in the PR are analyzed by per-file tools; Opengrep, jscpd and Vulture run repository-wide
   (needed for cross-file taint, clones of existing code and usage analysis).
 * **Only findings that touch lines changed by the PR are reported** — including taint flows whose sink is in old code
   and clones of existing code. Legacy debt never blocks an unrelated PR (demonstrated).
 * Blocking: bugs, vulnerabilities, taint, secrets, shell correctness. Advisory: style, PEP 8, complexity, duplication,
   dead code, MISRA, hotspot-style patterns, and anything in test/fuzz/example code (except secrets).
 * Results: PR annotations per tool (reviewdog), Markdown job summary, SARIF 2.1.0 artifacts; optional upload to GitHub
-  Code Scanning for public repos or when a licence exists. Jenkins: Warnings NG plugin reads the same SARIF files.
+  Code Scanning for public repos or when a license exists. Jenkins: Warnings NG plugin reads the same SARIF files.
 
 ## 5. Demonstration (requirement → pull request → result)
 
@@ -82,12 +82,12 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 | Hardcoded secrets | [poc-codeql-python#5](https://github.com/machonis7/poc-codeql-python/pull/5) | password literal with special characters, API key (Gitleaks 2) | ❌ blocked |
 | PEP 8 / quality | [poc-codeql-python#6](https://github.com/machonis7/poc-codeql-python/pull/6) | F821, B006, F841 (blocking); naming, line length, C901, clone, dead code (advisory) | ❌ blocked |
 | New code only (Python) | [poc-codeql-python#7](https://github.com/machonis7/poc-codeql-python/pull/7) | legacy shell injection + pickle present in the file, not reported | ✅ passed |
-| Private repo, no GHAS | [poc-private-sarif-test#1](https://github.com/machonis7/poc-private-sarif-test/pull/1) | reviewdog annotations + job summary work; `upload-sarif` fails without licence | ❌ blocked (as expected) |
+| Private repo, no GHAS | `machonis7/poc-private-sarif-test#1` *(private repository — screenshots on request)* | reviewdog annotations + job summary work; `upload-sarif` fails without license | ❌ blocked (as expected) |
 
 ## 6. False-positive measurement
 
 No internal repository was available to the POC, so five representative, mature open-source projects were scanned in
-full (`SCAN_SCOPE=full`, workflow [`benchmark.yml`](../.github/workflows/benchmark.yml)) and every finding that
+full (`SCAN_SCOPE=full`, workflow [`benchmark.yml`](https://github.com/machonis7/static-analysis-scanner/blob/main/.github/workflows/benchmark.yml)) and every finding that
 would fail the gate was triaged manually. **Repeat this on one internal repository before rollout.**
 
 | Project (commit) | Language | Full-scan time | All findings | Blocking before tuning (v1.0.0) | Blocking after tuning (v1.0.6) | TP / FP after tuning |
@@ -103,7 +103,7 @@ Per tool, blocking findings after tuning (all five projects):
 | Tool | Blocking | True positive | False positive | Main FP cause |
 |---|---:|---:|---:|---|
 | clang-tidy | 1 | 0 | 1 | `bugprone-sizeof-expression` in a template container |
-| Cppcheck | 8 | 4 | 4 | `uninitMemberVar` on an intentionally uninitialised pool buffer |
+| Cppcheck | 8 | 4 | 4 | `uninitMemberVar` on an intentionally uninitialized pool buffer |
 | Bandit | 1 | 1 | 0 | — (`verify=False`) |
 | Ruff | 2 | 2 | 0 | — |
 | ShellCheck | 5 | 4 | 1 | SC2148 on a sourced library without a shebang |
@@ -122,7 +122,7 @@ Interpretation:
 * Advisory tools are noisy by nature: Vulture ≈ 75–85 % FP on libraries (public API, Sphinx config, pytest fixtures;
   use `vulture_whitelist.py`); jscpd clones are real but often acceptable. They never block.
 * Taint precision on the demo PRs: 7/7 true positives; rule test samples confirm no findings on safe variants
-  (constant commands, parameterised SQL, `int()`/`shlex.quote()` sanitisers, outgoing HTTP request objects).
+  (constant commands, parameterized SQL, `int()`/`shlex.quote()` sanitizers, outgoing HTTP request objects).
 
 ## 7. Operations
 
@@ -137,15 +137,15 @@ Interpretation:
   suppressions). For real C/C++ projects provide `compile_commands.json` from the project build
   (`COMPILE_COMMANDS_DIR`).
 * Per-repository settings live in `.scanner.env`, read from the target branch so a pull request cannot weaken its
-  own gate (SonarQube keeps quality gates on the server for the same reason); CODEOWNERS protects analyser
-  configuration. Onboarding, suppressions and configuration: [USAGE.md](USAGE.md); updates and releases:
-  [MAINTENANCE.md](MAINTENANCE.md).
+  own gate (SonarQube keeps quality gates on the server for the same reason); CODEOWNERS protects analyzer
+  configuration. Onboarding, suppressions and configuration: [USAGE.md](https://github.com/machonis7/static-analysis-scanner/blob/main/docs/USAGE.md); updates and releases:
+  [MAINTENANCE.md](https://github.com/machonis7/static-analysis-scanner/blob/main/docs/MAINTENANCE.md).
 * Branch protection: rulesets must require the check `static-analysis / Unified Static Scanner`. Note that rulesets
-  are not enforced on private repositories of free personal accounts; organisation plans (Team/Enterprise) enforce them.
+  are not enforced on private repositories of free personal accounts; organization plans (Team/Enterprise) enforce them.
 
 ## 8. Next steps
 
 1. Run the benchmark workflow on one or two internal repositories (C/C++ with real `compile_commands.json`, Python)
    and review the advisory/blocking split with the teams.
 2. Decide on MISRA/CERT: advisory subset (free) vs. certified compliance reporting (paid, e.g. Cppcheck Premium).
-3. v1.1 candidates: mypy/pyright for Python type errors; DefectDojo for trend dashboards; Jenkins shared-library step.
+3. v1.3 candidates: mypy/pyright for Python type errors; DefectDojo for trend dashboards; Jenkins shared-library step.

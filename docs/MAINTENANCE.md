@@ -8,7 +8,7 @@ For the team that owns the scanner. Using it in a repository: [USAGE.md](USAGE.m
 - [Changing rules and policy](#changing-rules-and-policy)
 - [Releasing](#releasing)
 - [Build pipeline](#build-pipeline)
-- [Moving to another GitHub organisation](#moving-to-another-github-organisation)
+- [Moving to another GitHub organization](#moving-to-another-github-organization)
 
 ## Repository layout
 
@@ -16,7 +16,7 @@ For the team that owns the scanner. Using it in a repository: [USAGE.md](USAGE.m
 |---|---|
 | [`.scanner/Dockerfile`](../.scanner/Dockerfile) | The image: every tool version (`ARG …_VERSION`) and download checksum (`ARG …_SHA256`) |
 | [`.scanner/entrypoint.sh`](../.scanner/entrypoint.sh) | Orchestration: target files, running the tools, defaults of every setting |
-| [`.scanner/to_sarif.py`](../.scanner/to_sarif.py) | SARIF conversion, normalisation, new-code filter, severity policy, gate and summary |
+| [`.scanner/to_sarif.py`](../.scanner/to_sarif.py) | SARIF conversion, normalization, new-code filter, severity policy, gate and summary |
 | [`.scanner/rules/`](../.scanner/rules) | Custom Opengrep taint rules (Python, C/C++) |
 | [`.scanner/registry-rules.txt`](../.scanner/registry-rules.txt) | Selected rules from opengrep-rules (pinned commit) |
 | [`.scanner/gitleaks.toml`](../.scanner/gitleaks.toml) | Gitleaks defaults + extra secret rules |
@@ -56,7 +56,7 @@ scripts/bump-tool.py opengrep                                # latest release, c
 scripts/bump-tool.py node 22.24.0                            # explicit version
 ```
 
-Then open a pull request. CI builds the image, runs the end-to-end test and Trivy. For analysers
+Then open a pull request. CI builds the image, runs the end-to-end test and Trivy. For analyzers
 (clang-tidy, Cppcheck, Ruff, Bandit, Opengrep, ShellCheck, Gitleaks) also run the
 [benchmark](../.github/workflows/benchmark.yml) on the reference set and one internal repository, and compare the
 number of blocking findings with the previous release before releasing: new versions add checks.
@@ -81,7 +81,7 @@ Special cases:
 - **Blocking vs. advisory**: change the defaults in `entrypoint.sh` (`RUFF_ADVISORY_RULES`,
   `CPPCHECK_ADVISORY_RULES`, `CLANG_TIDY_WERROR`, `ADVISORY_PATHS`, `SHELLCHECK_SEVERITY`). Repositories can override
   them in `.scanner.env`.
-- Every behaviour change: unit test in `tests/test_to_sarif.py` or a check in `tests/e2e/run.sh`, and a note in the
+- Every behavior change: unit test in `tests/test_to_sarif.py` or a check in `tests/e2e/run.sh`, and a note in the
   release.
 
 ## Releasing
@@ -121,7 +121,7 @@ shellcheck .scanner/entrypoint.sh tests/e2e/run.sh
 docker build -f .scanner/Dockerfile -t scanner:dev . && tests/e2e/run.sh scanner:dev
 ```
 
-## Moving to another GitHub organisation
+## Moving to another GitHub organization
 
 1. Transfer or fork the repository; the build derives the image name from the owner
    (`ghcr.io/<owner>/unified-static-scanner`) and the docs link in the summary from the repository.
@@ -131,4 +131,4 @@ docker build -f .scanner/Dockerfile -t scanner:dev . && tests/e2e/run.sh scanner
    Package settings*): **Internal**/**Private** with *Manage Actions access* granting the consuming repositories,
    or Public.
 4. Repositories reference `<org>/static-analysis-scanner/.github/workflows/scan.yml@v1`. For a private scanner
-   repository enable *Settings → Actions → General → Access* for the organisation.
+   repository enable *Settings → Actions → General → Access* for the organization.

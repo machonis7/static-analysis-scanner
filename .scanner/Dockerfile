@@ -4,7 +4,8 @@
 # Reproducibility: the base image is pinned by digest, every tool by version, and every
 # downloaded artifact is verified against a SHA-256 checksum. Bump deliberately (Dependabot
 # updates the base digest in all three stages; tool versions are bumped together with their checksums).
-# Platform: linux/amd64.
+# Platform: linux/amd64. The licenses label lists the main bundled tools (scanner code MIT, LLVM, Bandit,
+# Cppcheck/ShellCheck GPL-3.0, Opengrep LGPL-2.1); the published SBOM is the complete component inventory.
 
 # ---------------------------------------------------------------------------
 # Cppcheck (built from source for native SARIF output and the MISRA addon)
@@ -121,7 +122,7 @@ LABEL org.opencontainers.image.title="unified-static-scanner" \
       org.opencontainers.image.source="https://github.com/machonis7/static-analysis-scanner" \
       org.opencontainers.image.description="PR-native static analysis for C/C++, Python and Bash (memory safety, UB, taint, standards, quality, secrets, duplication)" \
       org.opencontainers.image.version="${SCANNER_VERSION}" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND GPL-3.0-or-later AND LGPL-2.1-only"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     SCANNER_VERSION=${SCANNER_VERSION} \
