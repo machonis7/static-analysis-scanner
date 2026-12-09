@@ -63,8 +63,10 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
   (needed for cross-file taint, clones of existing code and usage analysis).
 * **Only findings that touch lines changed by the PR are reported** — including taint flows whose sink is in old code
   and clones of existing code. Legacy debt never blocks an unrelated PR (demonstrated).
-* Blocking: bugs, vulnerabilities, taint, secrets, shell correctness. Advisory: style, PEP 8, complexity, duplication,
-  dead code, MISRA, hotspot-style patterns, and anything in test/fuzz/example code (except secrets).
+* Three levels (v1.3.0): **error** blocks the PR (red annotation) — memory/UB bugs, injection/taint, secrets
+  (always error), destructive shell bugs; **warning** is annotated but does not block — medium-risk patterns
+  (weak hash, path traversal, unused variable, unquoted expansion); **note** is informational — style, PEP 8,
+  complexity, duplication, dead code, MISRA, and anything in test/fuzz/example code (except secrets).
 * Results: PR annotations per tool (reviewdog), Markdown job summary, SARIF 2.1.0 artifacts; optional upload to GitHub
   Code Scanning for public repos or when a license exists. Jenkins: Warnings NG plugin reads the same SARIF files.
 
