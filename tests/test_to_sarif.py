@@ -108,6 +108,14 @@ class NormalizeAndGateTest(unittest.TestCase):
         leak = json.loads((self.dir / "gitleaks.sarif").read_text())["runs"][0]["results"][0]
         self.assertEqual(leak["level"], "warning")
 
+    def test_findings_in_untracked_files_are_dropped(self):
+        self.write("opengrep", [result("src/a.c", 1, level="error"), result("libtool", 9, level="warning")])
+        tracked = self.dir / "tracked.txt"
+        tracked.write_text("src/a.c\nREADME\n")
+        to_sarif.main(["normalize", "--report-dir", str(self.dir), "--tracked-files", str(tracked)])
+        out = json.loads((self.dir / "opengrep.sarif").read_text())["runs"][0]["results"]
+        self.assertEqual([r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in out], ["src/a.c"])
+
     def test_rule_level_override_and_gate(self):
         normalize = ["normalize", "--report-dir", str(self.dir), "--rule-level", "ruff:^(E|W)=note"]
         gate = ["gate", "--report-dir", str(self.dir), "--advisory", "jscpd"]
@@ -125,6 +133,21 @@ class NormalizeAndGateTest(unittest.TestCase):
         run = {"tool": {"driver": {"rules": [{"id": "x", "defaultConfiguration": {"level": "note"}}]}}}
         self.assertEqual(to_sarif.result_level({"ruleId": "x"}, run), "note")
         self.assertEqual(to_sarif.result_level({"ruleId": "y"}, run), "warning")
+
+
+class CompileDbTest(unittest.TestCase):
+    def test_autotools_entry_becomes_absolute(self):
+        entry = {"directory": "/ws/src", "file": "usrstore.c",
+                 "arguments": ["gcc", "-DHAVE_CONFIG_H", "-I.", "-I", "../include", "-isystem/opt/sdk",
+                               "-c", "-o", "usrstore.o", "usrstore.c"]}
+        out = to_sarif.absolutize_entry(entry)
+        self.assertEqual(out["file"], "/ws/src/usrstore.c")
+        self.assertEqual(out["arguments"], ["gcc", "-DHAVE_CONFIG_H", "-I/ws/src", "-I", "/ws/include",
+                                            "-isystem/opt/sdk", "-c", "-o", "usrstore.o", "/ws/src/usrstore.c"])
+
+    def test_command_string_is_supported(self):
+        out = to_sarif.absolutize_entry({"directory": "/ws/b", "file": "../a.c", "command": "cc -I.. -c ../a.c"})
+        self.assertEqual(out["arguments"], ["cc", "-I/ws", "-c", "/ws/a.c"])
 
 
 class ConvertTest(unittest.TestCase):

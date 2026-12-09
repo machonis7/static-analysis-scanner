@@ -6,6 +6,7 @@ Subcommands:
   normalize  Make artifact URIs repository-relative, enrich jscpd reports, drop empty files.
   filter     Keep only results that touch lines/files changed in the pull request.
   gate       Summarize findings and decide whether the quality gate fails.
+  compile-db Copy compile_commands.json with absolute source and include paths.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -437,6 +439,22 @@ def apply_rule_levels(data: Dict[str, Any], overrides: List[Tuple["re.Pattern[st
                     break
 
 
+def drop_untracked(data: Dict[str, Any], tracked: Set[str]) -> int:
+    """Drop findings located in files git does not track (build output, generated scripts)."""
+    removed = 0
+    for run in data["runs"]:
+        kept = []
+        for result in run.get("results") or []:
+            phys = next(iter_physical_locations(result), {})
+            uri = (phys.get("artifactLocation") or {}).get("uri")
+            if uri is None or uri in tracked:
+                kept.append(result)
+            else:
+                removed += 1
+        run["results"] = kept
+    return removed
+
+
 def cmd_normalize(args: argparse.Namespace) -> int:
     report_dir = Path(args.report_dir)
     workspace = Path(args.workspace)
@@ -444,6 +462,9 @@ def cmd_normalize(args: argparse.Namespace) -> int:
     rule_levels = parse_rule_levels(args.rule_level or [])
     advisory_paths = re.compile(args.advisory_paths) if args.advisory_paths else None
     path_exempt = {name.strip() for name in (args.advisory_paths_exempt or "").split(",") if name.strip()}
+    tracked: Optional[Set[str]] = None
+    if args.tracked_files:
+        tracked = set(Path(args.tracked_files).read_text(encoding="utf-8").splitlines())
     if not report_dir.exists():
         return 0
     for path in sarif_files(report_dir):
@@ -469,6 +490,10 @@ def cmd_normalize(args: argparse.Namespace) -> int:
             shorten_opengrep_rule_ids(data)
         if path.stem.startswith("jscpd"):
             enrich_jscpd(data, workspace)
+        if tracked is not None:
+            removed = drop_untracked(data, tracked)
+            if removed:
+                print(f"normalize: {path.stem}: dropped {removed} finding(s) in files not tracked by git")
         if path.stem in demotions:
             apply_demotions(data, demotions[path.stem])
         if path.stem in rule_levels:
@@ -629,6 +654,51 @@ def cmd_gate(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# compile-db
+# --------------------------------------------------------------------------- #
+PATH_FLAGS = ("-I", "-isystem", "-iquote", "-idirafter", "-include", "-imacros", "--include-directory")
+
+
+def absolutize_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Make file and include paths absolute so diagnostics carry repository-relative paths.
+
+    Make/autotools builds compile from subdirectories (directory=src, file=x.c, -I.); clang tools
+    then report `x.c` instead of `src/x.c`, which breaks mapping findings to changed lines.
+    """
+    directory = Path(entry.get("directory", "."))
+
+    def absolute(value: str) -> str:
+        path = Path(value)
+        return str(path if path.is_absolute() else (directory / path).resolve())
+
+    args = list(entry["arguments"]) if "arguments" in entry else shlex.split(entry.get("command", ""))
+    fixed: List[str] = []
+    expect_path = False
+    for arg in args:
+        if expect_path:
+            fixed.append(absolute(arg))
+            expect_path = False
+        elif arg in PATH_FLAGS:
+            fixed.append(arg)
+            expect_path = True
+        else:
+            flag = next((f for f in PATH_FLAGS if arg.startswith(f) and len(arg) > len(f)), None)
+            fixed.append(flag + absolute(arg[len(flag):]) if flag else arg)
+    source = absolute(entry["file"])
+    fixed = [source if arg == entry["file"] else arg for arg in fixed]
+    return {"directory": str(directory), "file": source, "arguments": fixed}
+
+
+def cmd_compile_db(args: argparse.Namespace) -> int:
+    entries = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "compile_commands.json").write_text(
+        json.dumps([absolutize_entry(e) for e in entries], indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def parse_args(argv: Iterable[str]) -> argparse.Namespace:
@@ -649,6 +719,7 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     p.add_argument("--rule-level", action="append", help="Set level by ruleId regex, e.g. ruff:^(E|W)=note")
     p.add_argument("--advisory-paths", help="Regex of file paths whose findings never block (tests, fuzzing)")
     p.add_argument("--advisory-paths-exempt", default="gitleaks", help="Reports not affected by --advisory-paths")
+    p.add_argument("--tracked-files", help="File listing git-tracked paths; findings elsewhere are dropped")
     p.set_defaults(func=cmd_normalize)
 
     p = sub.add_parser("filter", help="Keep only results touching changed code")
@@ -667,6 +738,11 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
     p.add_argument("--summary", help="Write the Markdown summary to this file")
     p.add_argument("--max-items", type=int, default=50)
     p.set_defaults(func=cmd_gate)
+
+    p = sub.add_parser("compile-db", help="Absolutize paths in a compile_commands.json")
+    p.add_argument("--input", required=True)
+    p.add_argument("--output-dir", required=True)
+    p.set_defaults(func=cmd_compile_db)
 
     return parser.parse_args(list(argv))
 
