@@ -384,7 +384,7 @@ jscpd \
 # Normalize, filter to changed code, evaluate gate
 # ---------------------------------------------------------------------------
 # Blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
-# Advisory (level=note): style, naming, modernisation, complexity, duplication, dead code.
+# Advisory (level=note): style, naming, modernization, complexity, duplication, dead code.
 to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
   --demote cppcheck:warning=note \
   --rule-level "ruff:${RUFF_ADVISORY_RULES}=note" \

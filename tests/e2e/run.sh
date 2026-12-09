@@ -84,6 +84,8 @@ set +e; run_scanner; rc=$?; set -e
 check "gate passes (exit 0)" test "${rc}" -eq 0
 check "reports owned by workspace owner" test "$(stat -c %u "${WORK}/repo/sarif-reports/summary.md")" -eq "$(id -u)"
 check "analysis did not run as root" bash -c "! grep -q 'running the analysis as root' '${WORK}/scan.log'"
+check "caller uid $(id -u) has no /etc/passwd entry in the image (HOME/git work without it)" \
+  bash -c "! docker run --rm --entrypoint getent '${IMAGE}' passwd $(id -u) >/dev/null"
 
 echo "Scenario 4: extension points (pip, npm) are available"
 check "pip available" docker run --rm --entrypoint /opt/scanner-venv/bin/pip "${IMAGE}" --version
