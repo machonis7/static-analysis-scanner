@@ -129,6 +129,20 @@ class NormalizeAndGateTest(unittest.TestCase):
         to_sarif.main(normalize)
         self.assertEqual(to_sarif.main(gate), 0)
 
+    def test_first_matching_rule_level_wins(self):
+        self.write("ruff", [result("a.py", 1, level="error", rule="F821"),
+                            result("a.py", 2, level="error", rule="E501"),
+                            result("a.py", 3, level="error", rule="B019")])
+        to_sarif.main(["normalize", "--report-dir", str(self.dir),
+                       "--rule-level", "ruff:^F82=error", "--rule-level", "ruff:^E=note",
+                       "--rule-level", "ruff:.*=warning"])
+        out = json.loads((self.dir / "ruff.sarif").read_text())["runs"][0]["results"]
+        self.assertEqual([(r["ruleId"], r["level"]) for r in out],
+                         [("F821", "error"), ("E501", "note"), ("B019", "warning")])
+        self.assertEqual(to_sarif.main(["gate", "--report-dir", str(self.dir)]), 1)
+        self.write("ruff", [result("a.py", 3, level="warning", rule="B019")])
+        self.assertEqual(to_sarif.main(["gate", "--report-dir", str(self.dir)]), 0)
+
     def test_level_falls_back_to_rule_default(self):
         run = {"tool": {"driver": {"rules": [{"id": "x", "defaultConfiguration": {"level": "note"}}]}}}
         self.assertEqual(to_sarif.result_level({"ruleId": "x"}, run), "note")

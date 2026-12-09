@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".scanner"))
 import to_sarif  # noqa: E402
 
 ADVISORY_TOOLS = {"jscpd", "vulture", "cppcheck-misra"}
-BLOCKING_LEVELS = {"error", "warning"}
+BLOCKING_LEVELS = {"error"}
 
 
 def source_line(source: Path | None, uri: str, line: int) -> str:

@@ -30,7 +30,7 @@ on:
         type: string
         default: ""
       gate-levels:
-        description: "SARIF levels that fail the job, e.g. error,warning; `none` never fails. Empty: .scanner.env or default"
+        description: "SARIF levels that fail the job (default error); `none` never fails. Empty: .scanner.env or default"
         type: string
         default: ""
       fail-on-duplication:

@@ -10,15 +10,19 @@
 #                           lines - report only findings touching lines added/changed in the PR
 #                           files - report findings anywhere in files changed in the PR
 #                           full  - scan and report the whole repository (baseline / nightly)
-#   GATE_LEVELS           SARIF levels that fail the gate (default: error,warning; "none" or empty = never fail)
+#   GATE_LEVELS           SARIF levels that fail the gate (default: error; "none" or empty = never fail)
+#                         Severity model: error = defect/vulnerability/secret (blocks), warning = likely issue,
+#                         review it (annotated, does not block), note = style/quality hint (annotated).
 #   ADVISORY_TOOLS        Reports that never fail the gate (default: jscpd,vulture,cppcheck-misra)
 #   FAIL_ON_DUPLICATION   true makes jscpd blocking (default: false)
 #   ENABLE_MISRA          true runs the Cppcheck MISRA C:2012 addon on .c files (default: false)
 #   COMPILE_COMMANDS_DIR  Directory with a pre-generated compile_commands.json
 #   EXCLUDE_DIRS          Comma-separated directories skipped by all tools
 #   ADVISORY_PATHS        Regex of paths (tests, fuzzing, examples) whose findings never block; empty disables
-#   CLANG_TIDY_CHECKS / CLANG_TIDY_WERROR / RUFF_SELECT / RUFF_ADVISORY_RULES / CPPCHECK_ADVISORY_RULES /
-#   VULTURE_MIN_CONFIDENCE / OPENGREP_INTERFILE_DEPTH / SHELLCHECK_SEVERITY  Tool tuning (see README)
+#   Severity tuning (regexes over rule ids, see docs/USAGE.md):
+#     CLANG_TIDY_WERROR, CPPCHECK_ADVISORY_RULES, RUFF_BLOCKING_RULES, RUFF_ADVISORY_RULES, BANDIT_WARNING_RULES,
+#     SHELLCHECK_BLOCKING_RULES, SHELLCHECK_ADVISORY_RULES, OPENGREP_BLOCKING_RULES
+#   Tool tuning: CLANG_TIDY_CHECKS, RUFF_SELECT, VULTURE_MIN_CONFIDENCE, OPENGREP_INTERFILE_DEPTH, SHELLCHECK_SEVERITY
 set -uo pipefail
 
 log() { echo "==> $*"; }
@@ -68,7 +72,8 @@ done
 CONFIG_FILE="${SCANNER_CONFIG_FILE:-.scanner.env}"
 CONFIG_KEYS=" GATE_LEVELS ADVISORY_TOOLS FAIL_ON_DUPLICATION ENABLE_MISRA COMPILE_COMMANDS_DIR EXCLUDE_DIRS
   ADVISORY_PATHS CLANG_TIDY_CHECKS CLANG_TIDY_WERROR RUFF_SELECT RUFF_ADVISORY_RULES CPPCHECK_ADVISORY_RULES
-  VULTURE_MIN_CONFIDENCE OPENGREP_INTERFILE_DEPTH SHELLCHECK_SEVERITY "
+  VULTURE_MIN_CONFIDENCE OPENGREP_INTERFILE_DEPTH SHELLCHECK_SEVERITY RUFF_BLOCKING_RULES BANDIT_WARNING_RULES
+  SHELLCHECK_BLOCKING_RULES SHELLCHECK_ADVISORY_RULES OPENGREP_BLOCKING_RULES "
 CONFIG_SOURCE="defaults"
 load_config() {
   local content="" line key value
@@ -107,7 +112,7 @@ load_config() {
 load_config
 
 SCAN_SCOPE="${SCAN_SCOPE:-lines}"
-GATE_LEVELS="${GATE_LEVELS-error,warning}"
+GATE_LEVELS="${GATE_LEVELS-error}"
 [[ "${GATE_LEVELS}" == "none" ]] && GATE_LEVELS=""
 ADVISORY_TOOLS="${ADVISORY_TOOLS:-jscpd,vulture,cppcheck-misra}"
 FAIL_ON_DUPLICATION="${FAIL_ON_DUPLICATION:-false}"
@@ -116,7 +121,16 @@ EXCLUDE_DIRS="${EXCLUDE_DIRS:-.git,.scanner-build,sarif-reports,build,third_part
 CLANG_TIDY_CHECKS="${CLANG_TIDY_CHECKS:--*,clang-analyzer-*,bugprone-*,cert-*,misc-unused-*,readability-function-cognitive-complexity,-bugprone-easily-swappable-parameters,-cert-err58-cpp}"
 CLANG_TIDY_WERROR="${CLANG_TIDY_WERROR:-clang-analyzer-*,-clang-analyzer-deadcode.*,-clang-analyzer-security.insecureAPI.*,-clang-analyzer-optin.performance.*,bugprone-use-after-move,bugprone-dangling-handle,bugprone-undefined-memory-manipulation,bugprone-sizeof-expression,bugprone-infinite-loop,bugprone-unchecked-optional-access,cert-mem57-cpp,cert-str34-c,cert-flp30-c,cert-env33-c}"
 RUFF_SELECT="${RUFF_SELECT:-E,W,F,B,C90,N,UP,SIM}"
+# Ruff: crashes and real bugs block; everything else selected is a warning; style/opinions are notes.
+RUFF_BLOCKING_RULES="${RUFF_BLOCKING_RULES:-^(E9|F63|F7|F82|B006|B012|B023|B026)}"
 RUFF_ADVISORY_RULES="${RUFF_ADVISORY_RULES:-^(E|W|N|UP|SIM|C9|I|F401|F403|F405|F541|B007|B008|B009|B010|B028|B9)}"
+# Bandit: high severity blocks, medium is a warning; rules listed here are always warnings.
+BANDIT_WARNING_RULES="${BANDIT_WARNING_RULES:-^(B324)$}"
+# ShellCheck: error-level findings block, plus destructive/unchecked commands listed here.
+SHELLCHECK_BLOCKING_RULES="${SHELLCHECK_BLOCKING_RULES:-^SC(2114|2115|2164|2294)$}"
+SHELLCHECK_ADVISORY_RULES="${SHELLCHECK_ADVISORY_RULES:-^SC(1090|1091)$}"
+# Opengrep: rules with severity ERROR block; community rules listed here are raised to error.
+OPENGREP_BLOCKING_RULES="${OPENGREP_BLOCKING_RULES:-^(bash\.curl\.security\.|c\.lang\.security\.(use-after-free|function-use-after-free)$)}"
 CPPCHECK_ADVISORY_RULES="${CPPCHECK_ADVISORY_RULES:-^(nullPointerRedundantCheck)$}"
 ADVISORY_PATHS="${ADVISORY_PATHS-(^|/)(tests?|testing|testdata|fuzz|fuzzing|examples?|benchmarks?)/|(^|/)test_[^/]*\.py\$|_test\.(py|c|cc|cpp)\$}"
 VULTURE_MIN_CONFIDENCE="${VULTURE_MIN_CONFIDENCE:-60}"
@@ -391,15 +405,29 @@ jscpd \
 # ---------------------------------------------------------------------------
 # Normalize, filter to changed code, evaluate gate
 # ---------------------------------------------------------------------------
-# Blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
-# Advisory (level=note): style, naming, modernization, complexity, duplication, dead code.
+# Severity policy. Only level "error" blocks by default (GATE_LEVELS=error):
+#   error   - memory safety, UB, taint, vulnerabilities, secrets, crashing Python bugs, dangerous shell
+#   warning - likely issues worth a look (medium Bandit, most Ruff bug patterns, ShellCheck warnings)
+#   note    - style, naming, complexity, duplication, dead code, MISRA, anything in test/example paths
+# For each report the first matching --rule-level wins.
+LEVEL_ARGS=(
+  --rule-level "gitleaks:.*=error"
+  --rule-level "ruff:${RUFF_BLOCKING_RULES}=error"
+  --rule-level "ruff:${RUFF_ADVISORY_RULES}=note"
+  --rule-level "ruff:.*=warning"
+  --rule-level "bandit:${BANDIT_WARNING_RULES}=warning"
+  --rule-level "shellcheck:${SHELLCHECK_BLOCKING_RULES}=error"
+  --rule-level "shellcheck:${SHELLCHECK_ADVISORY_RULES}=note"
+  --rule-level "opengrep:${OPENGREP_BLOCKING_RULES}=error"
+  --rule-level "cppcheck:${CPPCHECK_ADVISORY_RULES}=note"
+)
+[[ "${FAIL_ON_DUPLICATION}" == "true" ]] && LEVEL_ARGS+=(--rule-level "jscpd:.*=error")
 # Build output and generated files (configure, libtool, ...) are not part of the code under review.
 git ls-files > "${TMP_DIR}/tracked-files.txt"
 to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
   --tracked-files "${TMP_DIR}/tracked-files.txt" \
   --demote cppcheck:warning=note \
-  --rule-level "ruff:${RUFF_ADVISORY_RULES}=note" \
-  --rule-level "cppcheck:${CPPCHECK_ADVISORY_RULES}=note" \
+  "${LEVEL_ARGS[@]}" \
   --advisory-paths "${ADVISORY_PATHS}"
 if [[ "${SCAN_SCOPE}" != "full" ]]; then
   to_sarif.py filter --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \

@@ -5,8 +5,9 @@ GitHub Advanced Security in pull requests. One container image with pinned open-
 GitHub Actions workflow, SARIF 2.1.0 output; runs the same way in Jenkins or locally.
 
 - Judges only the code a pull request changes ("clean as you code"): legacy debt never blocks unrelated work.
-- Blocks bugs, memory-safety and UB defects, taint (untrusted input → dangerous call), secrets and shell errors;
-  style, complexity, duplication and dead code are shown as advisory annotations.
+- Three levels: **error** blocks the merge (memory-safety and UB defects, taint, vulnerabilities, secrets, crashing
+  bugs, dangerous shell commands); **warning** (likely issues) and **note** (style, complexity, duplication, dead
+  code) are shown as annotations but never block.
 - Results as PR annotations (works on private repositories without GitHub Code Security), a job summary and SARIF.
 
 | Document | For |

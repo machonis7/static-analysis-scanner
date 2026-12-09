@@ -44,16 +44,28 @@ file (`codeFlows`); the annotation is placed on the sink.
 
 ## What blocks a pull request
 
-A pull request fails when a finding with level `error` or `warning` is located on a line added or changed by the
-pull request (for data-flow findings: any step of the flow; for clones: either copy).
+Every finding has one of three levels. Only **error** blocks (default `GATE_LEVELS=error`), and only when it is on a
+line added or changed by the pull request (for data-flow findings: any step of the flow; for clones: either copy).
 
-| Blocking | Advisory (shown, never blocks) |
-|---|---|
-| Memory safety and undefined behavior (clang-analyzer, Cppcheck errors/warnings) | Style, naming, PEP 8, modernization |
-| Taint findings (Opengrep), security patterns (Bandit, clang-tidy CERT/bugprone) | Complexity (Ruff C901, cognitive complexity) |
-| Hardcoded secrets (Gitleaks) — also in tests | Duplicated code (jscpd), dead code (Vulture), MISRA |
-| Shell correctness (ShellCheck `warning`/`error`) | ShellCheck `info`/`style` (e.g. SC2086 quoting) |
-| Python bugs (Ruff `F`, most `B`) | Anything in tests, fuzzing, examples (except secrets) |
+| Level | Meaning | In the PR | Blocks |
+|---|---|---|---|
+| **error** | Defect, vulnerability or secret | red *failure* annotation, tool check red | ✅ |
+| **warning** | Likely issue, worth a look | yellow *warning* annotation | ❌ |
+| **note** | Style or quality hint | grey *notice* annotation | ❌ |
+
+| Tool | error (blocks) | warning | note |
+|---|---|---|---|
+| clang-tidy | Clang Static Analyzer defects (null deref, leaks, use-after-free, uninitialized values, division by zero) and selected CERT/bugprone checks (`CLANG_TIDY_WERROR`) | – | all other checks (`insecureAPI`, complexity, unused code, …) |
+| Cppcheck | errors and warnings: out-of-bounds, leaks, double free, overflow, uninitialized variables | – | style, performance, portability, `CPPCHECK_ADVISORY_RULES` |
+| Opengrep | rules with severity ERROR: command/SQL injection, unsafe deserialization, format string, buffer overflow from untrusted input; `curl \| bash`, use-after-free (`OPENGREP_BLOCKING_RULES`) | path traversal, other WARNING rules | INFO rules |
+| Bandit | high severity (`shell=True`, …) | medium severity, `BANDIT_WARNING_RULES` (weak hash) | – |
+| Ruff | crashing bugs: syntax errors, undefined names, mutable defaults (`RUFF_BLOCKING_RULES`) | other selected rules (unused variables, `lru_cache` on methods, …) | style, PEP 8, naming, imports, complexity (`RUFF_ADVISORY_RULES`) |
+| ShellCheck | error-level checks and destructive/unchecked commands: `rm -rf "$VAR"/*`, `cd` without check (`SHELLCHECK_BLOCKING_RULES`) | other warnings (unused variables, …) | info/style (SC2086 quoting), cannot follow `source` (`SHELLCHECK_ADVISORY_RULES`) |
+| Gitleaks | every secret, also in tests | – | – |
+| jscpd, Vulture, MISRA | – (jscpd with `FAIL_ON_DUPLICATION=true`) | shown | shown |
+
+Anything in tests, fuzzing and examples (`ADVISORY_PATHS`) is a note, except secrets.
+`GATE_LEVELS=error,warning` makes the gate stricter; `GATE_LEVELS=none` turns it into a report.
 
 ## Suppressing findings
 
@@ -83,7 +95,7 @@ job summary.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `GATE_LEVELS` | `error,warning` | SARIF levels that fail the gate; `none` = report only |
+| `GATE_LEVELS` | `error` | SARIF levels that fail the gate; `error,warning` = stricter; `none` = report only |
 | `EXCLUDE_DIRS` | `.git,build,third_party,vendor,node_modules,.venv,venv,…` | Directories skipped by all tools |
 | `ADVISORY_PATHS` | tests, fuzz(ing), examples, `test_*.py`, `*_test.*` | Regex of paths whose findings never block (secrets excepted); empty disables |
 | `ADVISORY_TOOLS` | `jscpd,vulture,cppcheck-misra` | Reports that never block |
@@ -91,9 +103,14 @@ job summary.
 | `ENABLE_MISRA` | `false` | Cppcheck MISRA C:2012 addon on `.c` files (advisory) |
 | `COMPILE_COMMANDS_DIR` | – | Directory with `compile_commands.json` from the real build |
 | `CLANG_TIDY_CHECKS`, `CLANG_TIDY_WERROR` | see `entrypoint.sh` | Used when the repository has no `.clang-tidy` |
-| `CPPCHECK_ADVISORY_RULES` | `^(nullPointerRedundantCheck)$` | Cppcheck rule-id regex reported as advisory |
+| `CPPCHECK_ADVISORY_RULES` | `^(nullPointerRedundantCheck)$` | Cppcheck rule-id regex reported as note |
 | `RUFF_SELECT` | `E,W,F,B,C90,N,UP,SIM` | Used when the repository has no Ruff configuration |
-| `RUFF_ADVISORY_RULES` | style, naming, imports, complexity, opinionated Bugbear | Ruff rule-id regex reported as advisory |
+| `RUFF_BLOCKING_RULES` | `^(E9\|F63\|F7\|F82\|B006\|B012\|B023\|B026)` | Ruff rule-id regex reported as error (other selected rules are warnings) |
+| `RUFF_ADVISORY_RULES` | style, naming, imports, complexity, opinionated Bugbear | Ruff rule-id regex reported as note |
+| `BANDIT_WARNING_RULES` | `^(B324)$` | Bandit rules never above warning (high severity otherwise blocks) |
+| `SHELLCHECK_BLOCKING_RULES` | `^SC(2114\|2115\|2164\|2294)$` | ShellCheck warnings raised to error |
+| `SHELLCHECK_ADVISORY_RULES` | `^SC(1090\|1091)$` | ShellCheck checks reported as note |
+| `OPENGREP_BLOCKING_RULES` | `curl \| bash`, C use-after-free | Opengrep rules raised to error (rules with severity ERROR always block) |
 | `SHELLCHECK_SEVERITY` | `info` | Minimum ShellCheck severity reported |
 | `VULTURE_MIN_CONFIDENCE` | `60` | Vulture threshold |
 | `OPENGREP_INTERFILE_DEPTH` | `5` | Call hops followed by cross-file taint analysis |
@@ -163,6 +180,10 @@ scripts/scan-local.sh ~/src/service --ref origin/feature/x --pr main
 # C/C++ with a compile database (configure runs inside the scanner image; add --configure-on-host
 # when the build needs the host toolchain or dependencies)
 scripts/scan-local.sh ~/src/firmware --configure "cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+
+# autotools/make projects: configure in a throw-away build image, capture flags with bear
+scripts/scan-local.sh ~/src/lib --configure-image ubuntu:24.04 --configure \
+  "apt-get update -qq && apt-get install -y -qq autoconf automake libtool make gcc pkg-config bear && autoreconf -i && ./configure && bear -- make -k"
 
 # Group findings by rule, show code lines, fill in TP/FP -> <report-dir>/triage.md
 scripts/triage.py scan-results/service-<timestamp> --source <clone printed by --keep>

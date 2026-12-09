@@ -733,7 +733,7 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
 
     p = sub.add_parser("gate", help="Summarize findings and compute the gate result")
     p.add_argument("--report-dir", required=True)
-    p.add_argument("--levels", default="error,warning")
+    p.add_argument("--levels", default="error")
     p.add_argument("--advisory", default="jscpd,vulture")
     p.add_argument("--scope", default="lines")
     p.add_argument("--summary", help="Write the Markdown summary to this file")

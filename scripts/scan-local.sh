@@ -9,6 +9,8 @@
 #                        --configure "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
 #                        Runs inside the scanner image (cmake, clang, ninja available) unless
 #     --configure-on-host  is given (needed when the build requires the host toolchain/dependencies)
+#     --configure-image IMG  run --configure as root in IMG instead (e.g. ubuntu:24.04 with apt-get install
+#                        autoconf automake libtool bear); file ownership is restored afterwards
 #     --out DIR          report directory (default: ./scan-results/<name>-<timestamp>)
 #     --image IMAGE      scanner image (default: ghcr.io/machonis7/unified-static-scanner:1)
 #     --misra            enable the MISRA C:2012 report
@@ -16,10 +18,10 @@
 #   Extra settings can be passed as environment variables, e.g. EXCLUDE_DIRS=gen scripts/scan-local.sh repo
 set -euo pipefail
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 [[ $# -ge 1 ]] || usage 1
 SOURCE="$1"; shift
-REF="" BASE="" CONFIGURE="" OUT="" MISRA=false KEEP=false CONFIGURE_ON_HOST=false
+REF="" BASE="" CONFIGURE="" OUT="" MISRA=false KEEP=false CONFIGURE_ON_HOST=false CONFIGURE_IMAGE=""
 IMAGE="${SCANNER_IMAGE:-ghcr.io/machonis7/unified-static-scanner:1}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -31,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --misra) MISRA=true; shift ;;
     --keep) KEEP=true; shift ;;
     --configure-on-host) CONFIGURE_ON_HOST=true; shift ;;
+    --configure-image) CONFIGURE_IMAGE="$2"; shift 2 ;;
     -h|--help) usage 0 ;;
     *) echo "unknown option: $1" >&2; usage 1 ;;
   esac
@@ -53,6 +56,10 @@ mkdir -p "${OUT}"
 echo "==> Cloning ${SOURCE} into a temporary copy"
 git clone --quiet --no-local "${SOURCE}" "${WORK}/${NAME}"
 cd "${WORK}/${NAME}"
+if [[ -d "${SOURCE}" ]]; then
+  # A local checkout: also bring its remote-tracking branches (origin/*) into the clone.
+  git fetch --quiet origin '+refs/remotes/origin/*:refs/remotes/origin/*'
+fi
 [[ -n "${REF}" ]] && git checkout --quiet "${REF}"
 if [[ -n "${BASE}" ]]; then
   git rev-parse --verify --quiet "origin/${BASE}" >/dev/null || { echo "base branch ${BASE} not found" >&2; exit 2; }
@@ -64,6 +71,10 @@ if [[ -n "${CONFIGURE}" ]]; then
   echo "==> Configure: ${CONFIGURE}"
   if [[ "${CONFIGURE_ON_HOST}" == "true" ]]; then
     bash -c "${CONFIGURE}" > "${OUT}/configure.log" 2>&1
+  elif [[ -n "${CONFIGURE_IMAGE}" ]]; then
+    run_docker run --rm -v "${PWD}:${PWD}" -w "${PWD}" -e DEBIAN_FRONTEND=noninteractive \
+      --entrypoint bash "${CONFIGURE_IMAGE}" \
+      -c "${CONFIGURE}; rc=\$?; chown -R $(id -u):$(id -g) .; exit \$rc" > "${OUT}/configure.log" 2>&1
   else
     run_docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "${PWD}:${PWD}" -w "${PWD}" \
       --entrypoint bash "${IMAGE}" -c "${CONFIGURE}" > "${OUT}/configure.log" 2>&1
@@ -75,11 +86,13 @@ fi
 
 ENV_ARGS=()
 for var in EXCLUDE_DIRS ADVISORY_PATHS CLANG_TIDY_CHECKS CLANG_TIDY_WERROR RUFF_SELECT RUFF_ADVISORY_RULES \
-           CPPCHECK_ADVISORY_RULES VULTURE_MIN_CONFIDENCE OPENGREP_INTERFILE_DEPTH SHELLCHECK_SEVERITY; do
+           CPPCHECK_ADVISORY_RULES VULTURE_MIN_CONFIDENCE OPENGREP_INTERFILE_DEPTH SHELLCHECK_SEVERITY \
+           RUFF_BLOCKING_RULES BANDIT_WARNING_RULES SHELLCHECK_BLOCKING_RULES SHELLCHECK_ADVISORY_RULES \
+           OPENGREP_BLOCKING_RULES FAIL_ON_DUPLICATION; do
   [[ -n "${!var:-}" ]] && ENV_ARGS+=(-e "${var}=${!var}")
 done
 
-if [[ -n "${BASE}" ]]; then SCOPE=lines; GATE=error,warning; else SCOPE=full; GATE=none; fi
+if [[ -n "${BASE}" ]]; then SCOPE=lines; GATE="${GATE_LEVELS:-error}"; else SCOPE=full; GATE=none; fi
 echo "==> Scanning (scope ${SCOPE}${BASE:+ against ${BASE}}) with ${IMAGE}"
 start=$(date +%s)
 set +e
