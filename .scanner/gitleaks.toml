@@ -10,6 +10,17 @@ useDefault = true
 description = "Unified scanner output"
 paths = ['''(^|/)(sarif-reports|\.scanner-build)/''']
 
+# Obvious placeholders and code that merely looks like a key (measured on internal repositories).
+[[allowlists]]
+description = "Placeholder values and environment-variable names"
+regexTarget = "secret"
+regexes = [
+  # sequential hex such as 0123456789ABCDEF0123..., used in docs and tests
+  '''(?i)^(?:0123456789abcdef|abcdef0123456789|1234567890abcdef|fedcba9876543210)+[0-9a-f]*$''',
+  # an ENV_VAR_NAME= captured from code like dict(os.environ, GH_TOKEN=..., GH_PROMPT_DISABLED='1')
+  '''^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+=$''',
+]
+
 [[rules]]
 id = "url-embedded-credentials"
 description = "Credentials embedded in a connection string or URL (scheme://user:password@host)"

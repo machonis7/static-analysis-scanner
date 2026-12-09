@@ -38,6 +38,15 @@ PY
 }
 has_rule() { sarif_query "$1" "$2" "${3:-}"; }
 lacks_uri() { ! sarif_query "$1" "" "$2"; }
+level_is() {  # level_is <report> <ruleId> <level>
+  python3 - "${WORK}/repo/sarif-reports/$1.sarif" "$2" "$3" <<'PY'
+import json, sys
+path, rule, level = sys.argv[1:4]
+runs = json.load(open(path))["runs"]
+levels = {r.get("level") for run in runs for r in run.get("results") or [] if r.get("ruleId") == rule}
+sys.exit(0 if levels == {level} else 1)
+PY
+}
 
 USER_ARGS=(--user "$(id -u):$(id -g)")
 run_scanner() {
@@ -70,6 +79,8 @@ check "opengrep: Python command injection taint" has_rule opengrep py-taint-comm
 check "bandit: shell=True" has_rule bandit B602 app/api.py
 check "shellcheck: ls iteration" has_rule shellcheck SC2045 scripts/deploy.sh
 check "gitleaks: password literal" has_rule gitleaks hardcoded-password app/api.py
+check "secrets are level error (blocking)" level_is gitleaks hardcoded-password error
+check "ShellCheck SC2045 is level error" level_is shellcheck SC2045 error
 check "legacy C++ leak not reported" lacks_uri clang-tidy src/legacy.cpp
 check "legacy C++ leak not reported (cppcheck)" lacks_uri cppcheck src/legacy.cpp
 check "legacy Python file not reported" lacks_uri bandit app/legacy.py

@@ -46,8 +46,10 @@ flowchart LR
   S --> T[reviewdog annotations / SARIF artifacts]
 ```
 
-Severity policy lives in two places: defaults of the `*_ADVISORY_*` settings and `CLANG_TIDY_WERROR` in
-`entrypoint.sh`, and the `normalize` options passed to `to_sarif.py` at the end of `entrypoint.sh`.
+Severity policy: each finding ends up as `error` (blocks), `warning` or `note`. The defaults of the
+`*_BLOCKING_RULES`, `*_WARNING_RULES`, `*_ADVISORY_RULES` and `CLANG_TIDY_WERROR` settings at the top of
+`entrypoint.sh` feed the `LEVEL_ARGS` list near the end of the file (first matching rule wins per report);
+`GATE_LEVELS` (default `error`) decides which levels fail the gate in `to_sarif.py gate`.
 
 ## Updating tools
 
@@ -79,9 +81,8 @@ Special cases:
   `opengrep scan --validate --config .scanner/rules`, add a positive and a negative example to the e2e fixtures when
   the rule matters, and run the benchmark to check for new false positives.
 - **Community rules**: add paths to `registry-rules.txt`; update the pinned commit with `scripts/bump-tool.py opengrep-rules`.
-- **Blocking vs. advisory**: change the defaults in `entrypoint.sh` (`RUFF_ADVISORY_RULES`,
-  `CPPCHECK_ADVISORY_RULES`, `CLANG_TIDY_WERROR`, `ADVISORY_PATHS`, `SHELLCHECK_SEVERITY`). Repositories can override
-  them in `.scanner.env`.
+- **Blocking vs. advisory**: change the severity defaults in `entrypoint.sh` (see USAGE.md, "What blocks a pull
+  request"). Repositories can override them in `.scanner.env`.
 - Every behavior change: unit test in `tests/test_to_sarif.py` or a check in `tests/e2e/run.sh`, and a note in the
   release.
 
