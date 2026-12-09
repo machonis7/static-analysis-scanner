@@ -8,12 +8,14 @@ on:
       - ".scanner/**"
       - "tests/**"
       - "templates/**"
+      - "scripts/**"
       - ".github/workflows/**"
   pull_request:
     paths:
       - ".scanner/**"
       - "tests/**"
       - "templates/**"
+      - "scripts/**"
       - ".github/workflows/**"
   workflow_dispatch:
 
@@ -37,7 +39,7 @@ jobs:
         run: python3 -m unittest discover -s tests -v
 
       - name: ShellCheck scripts
-        run: shellcheck .scanner/entrypoint.sh tests/e2e/run.sh
+        run: shellcheck .scanner/entrypoint.sh tests/e2e/run.sh scripts/scan-local.sh
 
       - name: Lint workflows and templates (actionlint)
         env:
