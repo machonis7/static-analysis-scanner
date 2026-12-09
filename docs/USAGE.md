@@ -9,6 +9,7 @@ For developers and repository owners. Maintaining the scanner itself: [MAINTENAN
 - [Repository configuration (`.scanner.env`)](#repository-configuration-scannerenv)
 - [C/C++ projects with a real build](#cc-projects-with-a-real-build)
 - [Jenkins and local runs](#jenkins-and-local-runs)
+- [Evaluating a repository without changing it](#evaluating-a-repository-without-changing-it)
 - [Troubleshooting](#troubleshooting)
 
 ## Onboarding a repository
@@ -146,6 +147,28 @@ docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspac
 - Reports: `sarif-reports/`. The analysis runs as the owner of the mounted directory (never root).
 - `SCAN_SCOPE=full GATE_LEVELS=none` produces a full technical-debt report.
 - Jenkins pipeline: [`templates/Jenkinsfile`](../templates/Jenkinsfile) (Warnings NG plugin shows the SARIF).
+
+## Evaluating a repository without changing it
+
+Before onboarding, scan a repository locally (Docker required). Nothing is committed or pushed and the source
+checkout is untouched: a temporary clone is scanned and reports are written outside it.
+
+```bash
+# Full report (technical debt overview, never fails)
+scripts/scan-local.sh git@github.com:org/service.git --keep
+
+# As a pull request would see it: changes of a branch against main
+scripts/scan-local.sh ~/src/service --ref origin/feature/x --pr main
+
+# C/C++ with a compile database (configure runs inside the scanner image; add --configure-on-host
+# when the build needs the host toolchain or dependencies)
+scripts/scan-local.sh ~/src/firmware --configure "cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+
+# Group findings by rule, show code lines, fill in TP/FP -> <report-dir>/triage.md
+scripts/triage.py scan-results/service-<timestamp> --source <clone printed by --keep>
+```
+
+Settings can be tried without a `.scanner.env`, e.g. `EXCLUDE_DIRS=.git,build,gen scripts/scan-local.sh …`.
 
 ## Troubleshooting
 

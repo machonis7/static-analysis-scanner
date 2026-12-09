@@ -24,6 +24,7 @@ For the team that owns the scanner. Using it in a repository: [USAGE.md](USAGE.m
 | [`.github/workflows/build-scanner.yml`](../.github/workflows/build-scanner.yml) | Test → build → e2e → Trivy → publish → release |
 | [`.github/workflows/benchmark.yml`](../.github/workflows/benchmark.yml) | Full report-only scans for false-positive measurement |
 | [`scripts/bump-tool.py`](../scripts/bump-tool.py) | Check and bump tool versions with checksums |
+| [`scripts/scan-local.sh`](../scripts/scan-local.sh), [`scripts/triage.py`](../scripts/triage.py) | Local report-only scan of any repository and TP/FP triage sheet |
 | [`tests/`](../tests) | Unit tests of `to_sarif.py`; [`tests/e2e/run.sh`](../tests/e2e/run.sh) end-to-end test of the image |
 | [`templates/`](../templates) | Files repositories copy when onboarding |
 
