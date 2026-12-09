@@ -20,16 +20,24 @@ check() {
   fi
 }
 
-has_rule() {  # has_rule <report> <ruleId> [uri]
-  jq -e --arg r "$2" --arg u "${3:-}" \
-    '[.runs[].results[] | select(.ruleId == $r) | select($u == "" or .locations[0].physicalLocation.artifactLocation.uri == $u)] | length > 0' \
-    "${WORK}/repo/sarif-reports/$1.sarif" >/dev/null 2>&1
+sarif_query() {  # sarif_query <report> <ruleId|""> <uri|""> -> exit 0 when a matching result exists
+  python3 - "${WORK}/repo/sarif-reports/$1.sarif" "$2" "$3" <<'PY'
+import json, sys
+path, rule, uri = sys.argv[1:4]
+try:
+    runs = json.load(open(path))["runs"]
+except (OSError, ValueError):
+    sys.exit(1)
+for run in runs:
+    for r in run.get("results") or []:
+        loc = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        if (not rule or r.get("ruleId") == rule) and (not uri or loc == uri):
+            sys.exit(0)
+sys.exit(1)
+PY
 }
-
-lacks_uri() {  # lacks_uri <report> <uri>
-  ! jq -e --arg u "$2" '[.runs[].results[] | select(.locations[0].physicalLocation.artifactLocation.uri == $u)] | length > 0' \
-    "${WORK}/repo/sarif-reports/$1.sarif" >/dev/null 2>&1
-}
+has_rule() { sarif_query "$1" "$2" "${3:-}"; }
+lacks_uri() { ! sarif_query "$1" "" "$2"; }
 
 USER_ARGS=(--user "$(id -u):$(id -g)")
 run_scanner() {
@@ -84,8 +92,14 @@ set +e; run_scanner; rc=$?; set -e
 check "gate passes (exit 0)" test "${rc}" -eq 0
 check "reports owned by workspace owner" test "$(stat -c %u "${WORK}/repo/sarif-reports/summary.md")" -eq "$(id -u)"
 check "analysis did not run as root" bash -c "! grep -q 'running the analysis as root' '${WORK}/scan.log'"
-check "caller uid $(id -u) has no /etc/passwd entry in the image (HOME/git work without it)" \
-  bash -c "! docker run --rm --entrypoint getent '${IMAGE}' passwd $(id -u) >/dev/null"
+# An arbitrary uid without an /etc/passwd entry in the image (e.g. CI runner uid 1001, Jenkins agents).
+rm -rf "${WORK}/repo/sarif-reports"
+chmod -R a+rwX "${WORK}/repo"
+USER_ARGS=(--user 54321:54321)
+set +e; run_scanner; rc=$?; set -e
+check "arbitrary uid 54321 (no passwd entry) scans successfully" test "${rc}" -eq 0
+check "reports written as uid 54321" test "$(stat -c %u "${WORK}/repo/sarif-reports/summary.md")" -eq 54321
+rm -rf "${WORK}/repo/sarif-reports"
 
 echo "Scenario 4: extension points (pip, npm) are available"
 check "pip available" docker run --rm --entrypoint /opt/scanner-venv/bin/pip "${IMAGE}" --version
@@ -118,7 +132,8 @@ check "config source shown" grep -q "Configuration: origin/main:.scanner.env" "$
 echo "Scenario 7: compile_commands.json from the project's own configure step (docs/USAGE.md)"
 git -C "${WORK}/repo" checkout -q -B real-build feature
 rm -rf "${WORK}/repo/sarif-reports" "${WORK}/repo/.scanner.env"
-cmake -S "${WORK}/repo" -B "${WORK}/repo/build" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > "${WORK}/cmake.log" 2>&1
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "${WORK}/repo:${WORK}/repo" -w "${WORK}/repo" \
+  --entrypoint cmake "${IMAGE}" -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON > "${WORK}/cmake.log" 2>&1
 set +e
 docker run --rm -v "${WORK}/repo:${WORK}/repo" -w "${WORK}/repo" -e GITHUB_WORKSPACE="${WORK}/repo" \
   -e BASE_REF=main -e GATE_LEVELS=error,warning -e COMPILE_COMMANDS_DIR=build "${IMAGE}" > "${WORK}/scan.log" 2>&1
@@ -127,6 +142,29 @@ set -e
 check "gate fails (exit 1)" test "${rc}" -eq 1
 check "project compile_commands.json used" grep -q "compile_commands.json: build" "${WORK}/scan.log"
 check "clang-tidy finding with project database" has_rule clang-tidy clang-analyzer-core.NullDereference src/main.cpp
+
+echo "Scenario 8: make/autotools layout (relative paths, compile directory src/) and generated files"
+git -C "${WORK}/repo" checkout -q -B make-build feature
+rm -rf "${WORK}/repo/sarif-reports" "${WORK}/repo/build"
+cat > "${WORK}/repo/compile_commands.json" <<JSON
+[{"directory": "${WORK}/repo/src", "file": "main.cpp", "arguments": ["c++", "-I.", "-std=c++17", "-c", "-o", "main.o", "main.cpp"]},
+ {"directory": "${WORK}/repo/src", "file": "legacy.cpp", "arguments": ["c++", "-I.", "-std=c++17", "-c", "-o", "legacy.o", "legacy.cpp"]}]
+JSON
+# Untracked, generated shell script as produced by autotools (must never be reported).
+# shellcheck disable=SC2016  # literal script content (same pattern as autotools' libtool)
+printf '#!/bin/sh\nsp=" "\nnl="\n"\nIFS="$sp\t$nl"\nfor f in $(ls); do echo $f; done\n' > "${WORK}/repo/libtool"
+cp "${WORK}/repo/libtool" "${WORK}/repo/scripts/generated.sh"
+git -C "${WORK}/repo" add scripts/generated.sh
+git -C "${WORK}/repo" -c user.name=e2e -c user.email=e2e@example.com commit -q -m "tracked copy of the generated script"
+set +e
+docker run --rm -v "${WORK}/repo:${WORK}/repo" -w "${WORK}/repo" -e GITHUB_WORKSPACE="${WORK}/repo" \
+  -e BASE_REF=main -e GATE_LEVELS=error,warning -e SCAN_SCOPE=full -e COMPILE_COMMANDS_DIR=. "${IMAGE}" > "${WORK}/scan.log" 2>&1
+set -e
+check "clang-tidy finding mapped to src/main.cpp" has_rule clang-tidy clang-analyzer-core.NullDereference src/main.cpp
+check "same content in a tracked file is reported (opengrep)" has_rule opengrep bash.lang.security.ifs-tampering scripts/generated.sh
+check "untracked generated script not reported (opengrep)" lacks_uri opengrep libtool
+check "untracked generated script not reported (shellcheck)" lacks_uri shellcheck libtool
+rm -f "${WORK}/repo/compile_commands.json" "${WORK}/repo/libtool"
 
 if [[ ${FAILURES} -ne 0 ]]; then
   echo "${FAILURES} check(s) failed. Scanner output:"

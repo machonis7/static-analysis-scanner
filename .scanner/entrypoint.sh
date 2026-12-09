@@ -228,7 +228,15 @@ if [[ ${#CPP_FILES[@]} -gt 0 ]]; then
       tail -n 20 "${TMP_DIR}/cmake.log"
     fi
   fi
-  [[ -n "${CDB_DIR}" ]] && log "    compile_commands.json: ${CDB_DIR}"
+  if [[ -n "${CDB_DIR}" ]]; then
+    log "    compile_commands.json: ${CDB_DIR}"
+    # Absolute paths make diagnostics map to repository files (needed for make/autotools layouts).
+    if to_sarif.py compile-db --input "${CDB_DIR}/compile_commands.json" --output-dir "${TMP_DIR}/cdb"; then
+      CDB_DIR="${TMP_DIR}/cdb"
+    else
+      echo "::warning::Could not normalize compile_commands.json; using it as is."
+    fi
+  fi
 
   TIDY_ARGS=(--quiet "--header-filter=^${WORKSPACE}/.*")
   [[ -n "${CDB_DIR}" ]] && TIDY_ARGS+=(-p "${CDB_DIR}")
@@ -385,7 +393,10 @@ jscpd \
 # ---------------------------------------------------------------------------
 # Blocking: bugs, vulnerabilities, taint, secrets, shell correctness.
 # Advisory (level=note): style, naming, modernization, complexity, duplication, dead code.
+# Build output and generated files (configure, libtool, ...) are not part of the code under review.
+git ls-files > "${TMP_DIR}/tracked-files.txt"
 to_sarif.py normalize --report-dir "${REPORT_DIR}" --workspace "${WORKSPACE}" \
+  --tracked-files "${TMP_DIR}/tracked-files.txt" \
   --demote cppcheck:warning=note \
   --rule-level "ruff:${RUFF_ADVISORY_RULES}=note" \
   --rule-level "cppcheck:${CPPCHECK_ADVISORY_RULES}=note" \
