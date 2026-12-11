@@ -177,9 +177,19 @@ check "untracked generated script not reported (opengrep)" lacks_uri opengrep li
 check "untracked generated script not reported (shellcheck)" lacks_uri shellcheck libtool
 rm -f "${WORK}/repo/compile_commands.json" "${WORK}/repo/libtool"
 
+echo "Scenario 9: custom Opengrep rules pass their annotated tests (tests/rules, ruleid/ok comments)"
+rule_tests() {
+  docker run --rm "${USER_ARGS[@]}" --entrypoint sh -v "${HERE}/../rules:/rule-tests:ro" "${IMAGE}" -c \
+    'set -e; d=$(mktemp -d); for t in /rule-tests/*; do s=$(basename "${t%.*}");
+       cp "/opt/scanner/rules/custom/${s}.yaml" "${t}" "${d}/"; done; opengrep test "${d}"' > "${WORK}/rules.log" 2>&1 \
+    && grep -q "All tests passed" "${WORK}/rules.log"
+}
+check "rule tests pass" rule_tests
+
 if [[ ${FAILURES} -ne 0 ]]; then
   echo "${FAILURES} check(s) failed. Scanner output:"
   cat "${WORK}/scan.log"
+  [[ -f "${WORK}/rules.log" ]] && { echo "Rule tests:"; cat "${WORK}/rules.log"; }
   exit 1
 fi
 echo "All end-to-end checks passed."
