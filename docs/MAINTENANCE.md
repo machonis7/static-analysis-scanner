@@ -17,7 +17,8 @@ For the team that owns the scanner. Using it in a repository: [USAGE.md](USAGE.m
 | [`.scanner/Dockerfile`](../.scanner/Dockerfile) | The image: every tool version (`ARG …_VERSION`) and download checksum (`ARG …_SHA256`) |
 | [`.scanner/entrypoint.sh`](../.scanner/entrypoint.sh) | Orchestration: target files, running the tools, defaults of every setting |
 | [`.scanner/to_sarif.py`](../.scanner/to_sarif.py) | SARIF conversion, normalization, new-code filter, severity policy, gate and summary |
-| [`.scanner/rules/`](../.scanner/rules) | Custom Opengrep taint rules (Python, C/C++) |
+| [`.scanner/rules/`](../.scanner/rules) | Custom Opengrep rules: taint (Python, C/C++) and POSIX API misuse (C/C++) |
+| [`tests/rules/`](../tests/rules) | Annotated test files for custom rules (`// ruleid:` / `// ok:`), run by the e2e test |
 | [`.scanner/registry-rules.txt`](../.scanner/registry-rules.txt) | Selected rules from opengrep-rules (pinned commit) |
 | [`.scanner/gitleaks.toml`](../.scanner/gitleaks.toml) | Gitleaks defaults + extra secret rules |
 | [`.github/workflows/scan.yml`](../.github/workflows/scan.yml) | Reusable workflow used by repositories (`@v1`) |
@@ -77,9 +78,13 @@ Special cases:
 
 ## Changing rules and policy
 
-- **Taint rules**: edit `.scanner/rules/*.yaml` (Opengrep/Semgrep syntax). Validate locally with
-  `opengrep scan --validate --config .scanner/rules`, add a positive and a negative example to the e2e fixtures when
-  the rule matters, and run the benchmark to check for new false positives.
+- **Custom rules**: edit `.scanner/rules/*.yaml` (Opengrep/Semgrep syntax). For a rule file `<name>.yaml`, put
+  annotated examples in `tests/rules/<name>.<ext>`: `// ruleid: <id>` above lines that must match and `// ok: <id>`
+  above lines that must not. The e2e test runs `opengrep test` on them inside the image. Run the benchmark (or
+  `scripts/scan-local.sh` on a few real projects) to check for new false positives.
+- **Closing a gap found by another tool**: reproduce it in `tests/rules/`, write the rule, check that it fires on the
+  original code and stays silent on large projects (v1.4.0: `readlink`/`getpwnam_r` rules, found by comparing with
+  SonarQube, checked on util-linux, shadow and systemd).
 - **Community rules**: add paths to `registry-rules.txt`; update the pinned commit with `scripts/bump-tool.py opengrep-rules`.
 - **Blocking vs. advisory**: change the severity defaults in `entrypoint.sh` (see USAGE.md, "What blocks a pull
   request"). Repositories can override them in `.scanner.env`.

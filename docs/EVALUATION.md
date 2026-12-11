@@ -49,8 +49,8 @@ Known gaps that need either acceptance or a paid tool: full MISRA C:2012 / MISRA
 
 | Requirement | C / C++ | Python | Bash |
 |---|---|---|---|
-| Memory safety (overflow, UAF, null deref, memory/resource leaks) | ✅ clang-analyzer + Cppcheck (+ Opengrep UAF/double-free) — Blocking | n/a | n/a |
-| Undefined behavior / runtime errors (uninit, integer overflow, div/0) | ✅ clang-analyzer + Cppcheck — Blocking | ⚠️ undefined names, Bugbear bug patterns (Ruff) — Blocking; no type checking (add mypy/pyright) | ✅ ShellCheck (unset vars, failing `cd`) — Blocking |
+| Memory safety (overflow, UAF, null deref, memory/resource leaks) | ✅ clang-analyzer + Cppcheck (+ Opengrep UAF/double-free, `readlink` off-by-one CERT POS30-C) — Blocking | n/a | n/a |
+| Undefined behavior / runtime errors (uninit, integer overflow, div/0) | ✅ clang-analyzer + Cppcheck (+ Opengrep: uninitialized `getpwnam_r`/`getgrnam_r` results, wrong error checks) — Blocking | ⚠️ undefined names, Bugbear bug patterns (Ruff) — Blocking; no type checking (add mypy/pyright) | ✅ ShellCheck (unset vars, failing `cd`) — Blocking |
 | Taint / data-flow (untrusted input → dangerous call) | ✅ C++ cross-file, ⚠️ C cross-function within a file (Opengrep, custom rules) — Blocking | ✅ cross-file (Opengrep: 4 custom + 58 community taint rules) — Blocking | ⚠️ `curl \| bash`, `eval` of downloaded code (Opengrep) |
 | Coding standards | ⚠️ CERT C/C++ subset (clang-tidy `cert-*`), ⚠️ MISRA C:2012 subset via Cppcheck addon (advisory; MISRA C++ not available for free) | ✅ PEP 8 (Ruff `E/W/N`) — Advisory | ✅ ShellCheck style — Advisory |
 | Code quality (dead code, duplication, smells, complexity) | ✅ jscpd, cognitive complexity, `misc-unused-*`, dead stores, Cppcheck style — Advisory | ✅ jscpd, Vulture, Ruff `C901/SIM/B` — Advisory | ✅ jscpd; ❌ complexity |

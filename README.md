@@ -41,8 +41,8 @@ docker run --rm -v "$PWD:/workspace" -w /workspace -e GITHUB_WORKSPACE=/workspac
 
 | Concern | C / C++ | Python | Bash |
 |---|---|---|---|
-| Memory safety (overflow, UAF, null deref, leaks) | clang-tidy `clang-analyzer-*`, Cppcheck, Opengrep UAF/double-free | – | – |
-| Undefined behavior / runtime errors (uninit, overflow, div-by-zero) | clang-analyzer, Cppcheck | Ruff `F`/`B` | ShellCheck |
+| Memory safety (overflow, UAF, null deref, leaks) | clang-tidy `clang-analyzer-*`, Cppcheck, Opengrep UAF/double-free and `readlink` off-by-one | – | – |
+| Undefined behavior / runtime errors (uninit, overflow, div-by-zero) | clang-analyzer, Cppcheck, Opengrep `getpwnam_r` misuse | Ruff `F`/`B` | ShellCheck |
 | Taint / data-flow (untrusted input → dangerous call) | Opengrep custom taint rules (cross-function; cross-file for C++) | Opengrep taint rules (cross-file) | Opengrep `curl-eval`, `curl-pipe-bash` |
 | Security patterns | clang-tidy `cert-*`, `bugprone-*` | Bandit (`-ll -ii`) | ShellCheck |
 | Coding standards | CERT C/C++ (clang-tidy `cert-*`), MISRA C:2012 via Cppcheck addon (opt-in) | PEP 8 (Ruff `E`/`W`/`N`) | ShellCheck |
